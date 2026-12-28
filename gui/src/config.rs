@@ -1,0 +1,210 @@
+//! ~/.config/guion/config and themes. Same `key = value` format and color
+//! names as Ghostty, so its themes work here unchanged.
+use crate::file;
+use crate::style::{Element, Style, Theme};
+use std::path::{Path, PathBuf};
+
+pub const TEMPLATE: &str = include_str!("../help/config");
+const BUILT_IN: [(&str, &str); 4] = [
+    ("mono", include_str!("../themes/mono")),
+    ("paper", include_str!("../themes/paper")),
+    ("amber", include_str!("../themes/amber")),
+    ("green", include_str!("../themes/green")),
+];
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Config {
+    pub light: Theme,
+    pub dark: Theme,
+    /// Follow the system instead of always using `dark`.
+    pub auto: bool,
+    pub font: String,
+    pub size: f32,
+    pub line: f32,
+}
+
+pub fn dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))
+        .map(|p| p.join("guion"))
+}
+
+/// Folders searched for theme files, first match wins.
+fn theme_dirs(dir: Option<&Path>) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = dir.iter().map(|d| d.join("themes")).collect();
+    v.extend(dir.and_then(Path::parent).map(|d| d.join("ghostty/themes")));
+    v.push("/Applications/Ghostty.app/Contents/Resources/ghostty/themes".into());
+    v.push("/usr/share/ghostty/themes".into());
+    v
+}
+
+/// Read everything. Problems keep the default and the first one is reported.
+pub fn load(dir: Option<&Path>) -> (Config, Option<String>) {
+    let mut errs: Vec<String> = vec![];
+    let text = dir.map_or(String::new(), |d| {
+        file::load(&d.join("config")).map(|l| l.text).unwrap_or_else(|e| {
+            errs.push(format!("config: {e}"));
+            String::new()
+        })
+    });
+    let (mut theme, mut font, mut size, mut line) = ("mono".to_string(), "IBM Plex Mono".to_string(), 16.0, 1.5);
+    let mut own = vec![];
+    for (n, k, v) in pairs(&text) {
+        let mut bad = |m: String| errs.push(format!("config line {n}: {m}"));
+        let mut number = |to: &mut f32, lo: f32, hi: f32| match v.parse::<f32>() {
+            Ok(x) if (lo..=hi).contains(&x) => *to = x,
+            _ => bad(format!("{k} must be {lo} to {hi}")),
+        };
+        match k {
+            "theme" => theme = v.to_string(),
+            "font" => font = v.to_string(),
+            "font-size" => number(&mut size, 6.0, 72.0),
+            "line-height" => number(&mut line, 1.0, 3.0),
+            _ if v.is_empty() => bad("expected key = value".into()),
+            _ => own.push((n, k, v)),
+        }
+    }
+
+    let (mut light, mut dark) = (theme.as_str(), theme.as_str());
+    let auto = theme.contains(':');
+    if auto {
+        (light, dark) = ("paper", "mono");
+        for part in theme.split(',') {
+            match part.split_once(':').map(|(k, v)| (k.trim(), v.trim())) {
+                Some(("light", v)) => light = v,
+                Some(("dark", v)) => dark = v,
+                _ => errs.push("theme: expected light:name,dark:name".into()),
+            }
+        }
+    }
+    let mut make = |name: &str| {
+        let text = find(name, dir).unwrap_or_else(|| {
+            errs.push(format!("no theme called {name}"));
+            BUILT_IN[0].1.to_string()
+        });
+        let mut all: Vec<_> = pairs(&text).collect();
+        let from_theme = all.len();
+        all.extend(own.iter().copied());
+        // base colors first: the other shades are mixed from them
+        let (mut bg, mut fg) = (0x111111, 0xb4b4b4);
+        for (_, k, v) in &all {
+            match (*k, color(v)) {
+                ("background", Some(c)) => bg = c,
+                ("foreground", Some(c)) => fg = c,
+                _ => {}
+            }
+        }
+        let mut t = Theme::new(bg, fg);
+        for (i, &(n, k, v)) in all.iter().enumerate() {
+            let known = set(&mut t, k, v);
+            let place = if i < from_theme { format!("theme {name}") } else { "config".into() };
+            match known {
+                Some(true) => {}
+                Some(false) => errs.push(format!("{place} line {n}: unknown color {v}")),
+                // themes for a terminal have settings we don't need
+                None if i < from_theme => {}
+                None => errs.push(format!("{place} line {n}: unknown setting {k}")),
+            }
+        }
+        t
+    };
+    let dark = make(dark);
+    let light = if auto { make(light) } else { dark.clone() };
+    (Config { light, dark, auto, font, size, line }, errs.into_iter().next())
+}
+
+/// Numbered key = value lines. A line without `=` has an empty value.
+fn pairs(text: &str) -> impl Iterator<Item = (usize, &str, &str)> {
+    text.lines().enumerate().filter_map(|(i, l)| {
+        let l = l.trim();
+        if l.is_empty() || l.starts_with('#') {
+            return None;
+        }
+        let (k, v) = l.split_once('=').unwrap_or((l, ""));
+        Some((i + 1, k.trim(), v.trim().trim_matches('"')))
+    })
+}
+
+fn color(s: &str) -> Option<u32> {
+    let h = s.strip_prefix('#').unwrap_or(s);
+    if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u32::from_str_radix(h, 16).ok()?;
+    match h.len() {
+        6 => Some(n),
+        3 => Some((((n >> 8) * 0x11) << 16) | ((((n >> 4) & 15) * 0x11) << 8) | ((n & 15) * 0x11)),
+        _ => None,
+    }
+}
+
+/// None: no such key. Some(false): bad value.
+fn set(t: &mut Theme, k: &str, v: &str) -> Option<bool> {
+    // Ghostty can point at the text's own colors; our defaults already fit
+    if v.starts_with("cell-") {
+        return Some(true);
+    }
+    let c = color(v);
+    match k {
+        "background" | "foreground" => {}
+        "cursor-color" => t.cursor = c.unwrap_or(t.cursor),
+        "selection-background" => t.select = c.unwrap_or(t.select),
+        "selection-foreground" => t.select_text = c.or(t.select_text),
+        _ => return element(t.of_mut(Element::named(k)?), v),
+    }
+    Some(c.is_some())
+}
+
+fn element(st: &mut Style, v: &str) -> Option<bool> {
+    let mut new = *st;
+    for word in v.split_whitespace() {
+        match word {
+            "bold" => new.bold = true,
+            "italic" => new.italic = true,
+            "underline" => new.under = true,
+            "plain" => (new.bold, new.italic, new.under) = (false, false, false),
+            _ => match color(word) {
+                Some(c) => new.fg = c,
+                None => return Some(false),
+            },
+        }
+    }
+    *st = new;
+    Some(true)
+}
+
+fn find(name: &str, dir: Option<&Path>) -> Option<String> {
+    if name.is_empty() || name.contains('/') || name.starts_with('.') {
+        return None;
+    }
+    let own = |d: &PathBuf| file::load(&d.join(name)).ok().filter(|l| l.stamp.is_some()).map(|l| l.text);
+    let dirs = theme_dirs(dir);
+    let mine = if dir.is_some() { dirs.first().and_then(own) } else { None };
+    mine.or_else(|| BUILT_IN.iter().find(|b| b.0 == name).map(|b| b.1.to_string()))
+        .or_else(|| dirs.iter().find_map(own))
+}
+
+pub fn theme_names() -> Vec<String> {
+    let mut v: Vec<String> = BUILT_IN.iter().map(|b| b.0.to_string()).collect();
+    for d in theme_dirs(dir().as_deref()) {
+        let names = std::fs::read_dir(d).into_iter().flatten().flatten();
+        let mut names: Vec<_> = names.filter_map(|e| e.file_name().into_string().ok()).collect();
+        names.retain(|n| !n.starts_with('.') && !v.contains(n));
+        names.sort();
+        v.append(&mut names);
+    }
+    v
+}
+
+/// The config file, created with every setting explained if it is missing.
+pub fn ensure() -> std::io::Result<PathBuf> {
+    let dir = dir().ok_or_else(|| std::io::Error::other("no home folder"))?;
+    std::fs::create_dir_all(dir.join("themes"))?;
+    let path = dir.join("config");
+    if !path.exists() {
+        file::save(&path, TEMPLATE, false)?;
+    }
+    Ok(path)
+}

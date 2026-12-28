@@ -1,15 +1,5 @@
-//! The mono theme and Fountain highlighting (see micro/colorschemes/mono.micro).
+//! Themes and Fountain highlighting.
 use crate::editor::{indent, is_scene, is_transition, kind, title_lines, Kind};
-
-pub const BG: u32 = 0x111111;
-pub const TEXT: u32 = 0xb4b4b4;
-pub const WHITE: u32 = 0xffffff;
-pub const SPEECH: u32 = 0xe4e4e4;
-pub const DIM: u32 = 0x8a8a8a;
-pub const NOTE: u32 = 0x6a6a6a;
-pub const STATUS: u32 = 0x5c5c5c;
-pub const MARK: u32 = 0x404040;
-pub const SELECT: u32 = 0xc8c8c8;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Style {
@@ -23,8 +13,118 @@ pub const fn plain(fg: u32) -> Style {
     Style { fg, bold: false, italic: false, under: false }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Element {
+    Action,
+    Scene,
+    Character,
+    Dialogue,
+    Parenthetical,
+    Transition,
+    Section,
+    Synopsis,
+    Note,
+    Title,
+    Markup,
+    Strong,
+    Emphasis,
+    Status,
+    Prompt,
+}
+
+const NAMES: [(&str, Element); 15] = [
+    ("action", Element::Action),
+    ("scene", Element::Scene),
+    ("character", Element::Character),
+    ("dialogue", Element::Dialogue),
+    ("parenthetical", Element::Parenthetical),
+    ("transition", Element::Transition),
+    ("section", Element::Section),
+    ("synopsis", Element::Synopsis),
+    ("note", Element::Note),
+    ("title", Element::Title),
+    ("markup", Element::Markup),
+    ("strong", Element::Strong),
+    ("emphasis", Element::Emphasis),
+    ("status", Element::Status),
+    ("prompt", Element::Prompt),
+];
+
+impl Element {
+    pub fn named(s: &str) -> Option<Element> {
+        NAMES.iter().find(|n| n.0 == s).map(|n| n.1)
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Theme {
+    pub bg: u32,
+    pub cursor: u32,
+    pub select: u32,
+    pub select_text: Option<u32>,
+    elements: [Style; NAMES.len()],
+}
+
+/// `k` of the way from color `a` to color `b`.
+pub fn mix(a: u32, b: u32, k: f32) -> u32 {
+    let ch = |s: u32| {
+        let (a, b) = ((a >> s & 255) as f32, (b >> s & 255) as f32);
+        ((a + (b - a) * k).round() as u32) << s
+    };
+    ch(16) | ch(8) | ch(0)
+}
+
+pub fn is_dark(c: u32) -> bool {
+    let (r, g, b) = (c >> 16 & 255, c >> 8 & 255, c & 255);
+    r * 299 + g * 587 + b * 114 < 128_000
+}
+
+impl Theme {
+    /// Two colors are enough: the rest are stronger or fainter text.
+    pub fn new(bg: u32, fg: u32) -> Theme {
+        use Element::*;
+        let far = if is_dark(bg) { 0xffffff } else { 0x000000 };
+        let faint = |k| plain(mix(bg, fg, k));
+        let strong = |k| plain(mix(fg, far, k));
+        let bold = |s| Style { bold: true, ..s };
+        let italic = |s| Style { italic: true, ..s };
+        let mut t = Theme {
+            bg,
+            cursor: mix(fg, far, 0.7),
+            select: mix(bg, fg, 0.3),
+            select_text: None,
+            elements: [plain(fg); NAMES.len()],
+        };
+        for (e, s) in [
+            (Scene, bold(strong(0.7))),
+            (Character, strong(0.7)),
+            (Dialogue, strong(0.4)),
+            (Parenthetical, italic(faint(0.74))),
+            (Transition, faint(0.74)),
+            (Section, bold(faint(0.74))),
+            (Synopsis, italic(faint(0.55))),
+            (Note, italic(faint(0.55))),
+            (Title, faint(0.74)),
+            (Markup, faint(0.29)),
+            (Strong, bold(strong(0.7))),
+            (Emphasis, strong(0.4)),
+            (Status, faint(0.46)),
+            (Prompt, strong(0.7)),
+        ] {
+            *t.of_mut(e) = s;
+        }
+        t
+    }
+    pub fn of(&self, e: Element) -> Style {
+        self.elements[e as usize]
+    }
+    pub fn of_mut(&mut self, e: Element) -> &mut Style {
+        &mut self.elements[e as usize]
+    }
+}
+
 /// One style per char, for every line.
-pub fn styles(lines: &[String]) -> Vec<Vec<Style>> {
+pub fn styles(lines: &[String], theme: &Theme) -> Vec<Vec<Style>> {
     let title = title_lines(lines);
     let mut open: Option<&str> = None; // closing mark of the note or cut we are in
     lines
@@ -32,12 +132,12 @@ pub fn styles(lines: &[String]) -> Vec<Vec<Style>> {
         .enumerate()
         .map(|(y, l)| {
             let c: Vec<char> = l.chars().collect();
-            let (base, inline) = if y < title { (plain(DIM), false) } else { element(l) };
-            let mut st = vec![base; c.len()];
+            let (base, inline) = if y < title { (Element::Title, false) } else { element(l) };
+            let mut st = vec![theme.of(base); c.len()];
             if inline {
-                emphasis(&c, 0, &mut st);
+                emphasis(&c, 0, &mut st, theme);
             }
-            let note = Style { italic: true, ..plain(NOTE) };
+            let note = theme.of(Element::Note);
             let mut i = 0;
             while i < c.len() {
                 let at = |m: &str| m.chars().enumerate().all(|(k, m)| c.get(i + k) == Some(&m));
@@ -61,27 +161,27 @@ pub fn styles(lines: &[String]) -> Vec<Vec<Style>> {
         .collect()
 }
 
-fn element(l: &str) -> (Style, bool) {
-    let bold = |fg| Style { bold: true, ..plain(fg) };
+/// What a line is, and whether emphasis works in it.
+fn element(l: &str) -> (Element, bool) {
     let t = l.trim();
     match kind(l) {
-        Kind::Blank => (plain(TEXT), false),
-        Kind::Character => (plain(WHITE), false),
-        Kind::Dialogue => (plain(SPEECH), true),
-        Kind::Paren => (Style { italic: true, ..plain(DIM) }, false),
-        Kind::Transition => (plain(DIM), false),
-        Kind::Scene => (bold(WHITE), false),
-        Kind::Action if indent(l) > 0 => (plain(TEXT), true),
-        Kind::Action if t.starts_with("===") && t.chars().all(|c| c == '=') => (plain(MARK), false),
-        Kind::Action if t.starts_with('=') => (Style { italic: true, ..plain(NOTE) }, false),
-        Kind::Action if t.starts_with('#') => (bold(DIM), false),
-        Kind::Action if t.starts_with('>') && t.ends_with('<') => (plain(TEXT), true),
-        Kind::Action if t.starts_with('>') || is_transition(t) => (plain(DIM), false),
-        Kind::Action => (plain(TEXT), !is_scene(l)),
+        Kind::Blank => (Element::Action, false),
+        Kind::Character => (Element::Character, false),
+        Kind::Dialogue => (Element::Dialogue, true),
+        Kind::Paren => (Element::Parenthetical, false),
+        Kind::Transition => (Element::Transition, false),
+        Kind::Scene => (Element::Scene, false),
+        Kind::Action if indent(l) > 0 => (Element::Action, true),
+        Kind::Action if t.starts_with("===") && t.chars().all(|c| c == '=') => (Element::Markup, false),
+        Kind::Action if t.starts_with('=') => (Element::Synopsis, false),
+        Kind::Action if t.starts_with('#') => (Element::Section, false),
+        Kind::Action if t.starts_with('>') && t.ends_with('<') => (Element::Action, true),
+        Kind::Action if t.starts_with('>') || is_transition(t) => (Element::Transition, false),
+        Kind::Action => (Element::Action, !is_scene(l)),
     }
 }
 
-fn emphasis(c: &[char], from: usize, st: &mut [Style]) {
+fn emphasis(c: &[char], from: usize, st: &mut [Style], theme: &Theme) {
     let mut i = 0;
     while i < c.len() {
         if c[i] == '\\' {
@@ -108,15 +208,16 @@ fn emphasis(c: &[char], from: usize, st: &mut [Style]) {
             continue;
         };
         for s in &mut st[from + i + n..from + j] {
-            s.fg = if n >= 2 { WHITE } else { s.fg.max(SPEECH) };
-            s.bold |= n >= 2;
-            s.italic |= c[i] == '*' && n != 2;
-            s.under |= c[i] == '_';
+            let to = theme.of(if n >= 2 { Element::Strong } else { Element::Emphasis });
+            s.fg = to.fg;
+            s.bold |= n >= 2 && to.bold;
+            s.italic |= (c[i] == '*' && n != 2) || to.italic;
+            s.under |= c[i] == '_' || to.under;
         }
         for k in (i..i + n).chain(j..j + n) {
-            st[from + k] = plain(MARK);
+            st[from + k] = theme.of(Element::Markup);
         }
-        emphasis(&c[i + n..j], from + i + n, st);
+        emphasis(&c[i + n..j], from + i + n, st, theme);
         i = j + n;
     }
 }

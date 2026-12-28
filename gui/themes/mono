@@ -1,0 +1,12 @@
+background = #111111
+foreground = #b4b4b4
+cursor-color = #ffffff
+selection-background = #c8c8c8
+selection-foreground = #111111
+
+scene = #ffffff
+character = #ffffff
+dialogue = #e4e4e4
+strong = #ffffff
+emphasis = #e4e4e4
+prompt = #ffffff

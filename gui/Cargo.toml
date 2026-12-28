@@ -2,6 +2,8 @@
 name = "guion"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.88"
+resolver = "3"
 description = "A small, fast Fountain screenplay editor"
 repository = "https://github.com/cifarra/guion"
 publish = false
@@ -10,9 +12,10 @@ publish = false
 name = "guion"
 
 [dependencies]
-winit = "0.30.13"
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita-notitle"] }
 softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
-fontdue = "0.9.5"
+swash = "0.2.11"
+fontique = { version = "0.13.0", features = ["fontconfig-dlopen"] }
 arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 
 [profile.release]

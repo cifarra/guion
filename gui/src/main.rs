@@ -1,6 +1,9 @@
 #![forbid(unsafe_code)]
+use guion::config::{self, Config};
 use guion::editor::{sp, Editor, WIDTH};
 use guion::file::{self, Stamp};
+use guion::font::Fonts;
+use guion::style::{is_dark, Theme as Colors};
 use guion::text::{Buffer, Pos};
 use guion::view::{Bar, View};
 use std::num::NonZeroU32;
@@ -15,7 +18,6 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, Theme, Window, WindowId};
 
 const MAC: bool = cfg!(target_os = "macos");
-const FONT: f32 = 16.0;
 const RECOVER: Duration = Duration::from_secs(3);
 
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
@@ -59,6 +61,9 @@ struct App {
     drag: bool,
     clicks: (u32, Instant, Pos),
     zoom: f32,
+    config: Config,
+    trouble: Option<String>,
+    fonts: Rc<Fonts>,
     clip: Option<arboard::Clipboard>,
     recover_at: Option<Instant>,
     recovered_rev: u64,
@@ -70,10 +75,12 @@ fn main() {
     let arg = args.next();
     match arg.as_ref().and_then(|a| a.to_str()) {
         Some("--version" | "-V") => return println!("guion {}", env!("CARGO_PKG_VERSION")),
-        Some("--help" | "-h") => return println!("usage: guion [file]"),
+        Some("--help" | "-h") => return println!("usage: guion [file]\n       guion --list-themes"),
+        Some("--list-themes") => return config::theme_names().iter().for_each(|n| println!("{n}")),
         _ => {}
     }
     let mut app = App::new();
+    app.configure();
     match arg {
         Some(a) => {
             let p = file::resolve(&a.to_string_lossy(), &base(None));
@@ -84,6 +91,9 @@ fn main() {
             }
         }
         None => app.new_script(),
+    }
+    if let (true, Some(t)) = (app.msg.is_empty(), &app.trouble) {
+        app.msg = t.clone();
     }
     let mut b = EventLoop::builder();
     #[cfg(target_os = "macos")]
@@ -111,10 +121,12 @@ fn base(path: Option<&Path>) -> PathBuf {
 
 impl App {
     fn new() -> Self {
+        let (config, _) = config::load(None);
+        let fonts = Rc::new(Fonts::built_in());
         App {
             win: None,
             ed: Editor::new(""),
-            view: View::new(),
+            view: View::new(fonts.clone(), config.dark.clone()),
             path: None,
             crlf: false,
             stamp: None,
@@ -128,6 +140,9 @@ impl App {
             drag: false,
             clicks: (0, Instant::now(), Pos::default()),
             zoom: 1.0,
+            config,
+            trouble: None,
+            fonts,
             clip: None,
             recover_at: None,
             recovered_rev: 0,
@@ -236,10 +251,62 @@ impl App {
         }
     }
 
+    // looks
+
+    /// Read the settings again and apply what changed.
+    fn configure(&mut self) {
+        let (new, mut trouble) = config::load(config::dir().as_deref());
+        if new.font != self.config.font {
+            match Fonts::load(&new.font) {
+                Ok(f) => self.fonts = Rc::new(f),
+                Err(e) => trouble = trouble.or(Some(e)),
+            }
+        } else if trouble.is_none() && self.trouble.as_ref().is_some_and(|t| t.contains(&new.font)) {
+            trouble = self.trouble.clone(); // still the same bad font
+        }
+        if new != self.config {
+            self.config = new;
+            self.dress();
+        }
+        if trouble != self.trouble {
+            self.msg = trouble.clone().unwrap_or_default();
+            self.trouble = trouble;
+        }
+    }
+    fn colors(&self) -> Colors {
+        let light = self.win.as_ref().and_then(|(w, _)| w.theme()) == Some(Theme::Light);
+        if self.config.auto && light { self.config.light.clone() } else { self.config.dark.clone() }
+    }
+    fn dress(&mut self) {
+        if let Some((w, _)) = &self.win {
+            let dark = is_dark(self.config.dark.bg);
+            let fixed = if dark { Theme::Dark } else { Theme::Light };
+            w.set_theme((!self.config.auto).then_some(fixed));
+        }
+        self.recolor();
+    }
+    fn recolor(&mut self) {
+        let colors = self.colors();
+        self.view.dress(self.fonts.clone(), colors.clone());
+        if let Some((_, _, v)) = &mut self.help {
+            v.dress(self.fonts.clone(), colors);
+        }
+        self.resized();
+    }
+    /// Open the config file in the system's text editor.
+    fn settings(&mut self) {
+        let (cmd, args): (&str, &[&str]) = if MAC { ("/usr/bin/open", &["-t"]) } else { ("xdg-open", &[]) };
+        let run = config::ensure().and_then(|p| std::process::Command::new(cmd).args(args).arg(p).spawn());
+        match run {
+            Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+            Err(e) => self.msg = format!("settings: {e}"),
+        }
+    }
+
     // drawing
 
     fn px(&self, w: &Window) -> f32 {
-        FONT * self.zoom * w.scale_factor() as f32
+        self.config.size * self.zoom * w.scale_factor() as f32
     }
 
     fn draw(&mut self) {
@@ -276,7 +343,7 @@ impl App {
         let Ok(mut out) = surface.buffer_mut() else { return };
         match &mut self.help {
             Some((_, buf, view)) => {
-                view.resize(pw, ph, px);
+                view.resize(pw, ph, px, self.config.line);
                 view.paint(&mut out, buf, false, "", &bar);
             }
             None => {
@@ -293,7 +360,7 @@ impl App {
     fn resized(&mut self) {
         let Some((win, _)) = &self.win else { return };
         let (win, size) = (win.clone(), win.inner_size());
-        self.view.resize(size.width as usize, size.height as usize, self.px(&win));
+        self.view.resize(size.width as usize, size.height as usize, self.px(&win), self.config.line);
         self.view.update(&self.ed.buf);
         self.view.follow(self.ed.buf.cur);
     }
@@ -313,7 +380,7 @@ impl App {
                 format!("# Fountain{}(F2 or Esc closes, F1 keys)\n{body}", sp(14))
             }
         };
-        self.help = Some((sheet, Buffer::new(&text), View::new()));
+        self.help = Some((sheet, Buffer::new(&text), self.view.like()));
     }
 
     fn copy(&mut self) -> bool {
@@ -452,6 +519,7 @@ impl App {
             "-" | "_" => return self.zoom_by(1.0 / 1.1),
             "0" => return self.zoom_by(0.0),
             "v" => return self.paste(),
+            "," => return self.settings(),
             "g" => return self.find_next(shift),
             _ => {}
         }
@@ -644,11 +712,11 @@ impl ApplicationHandler for App {
         if self.win.is_some() {
             return;
         }
-        let cell = (FONT as f64 * 0.6, FONT as f64 * 1.5);
+        let px = self.config.size;
+        let cell = (self.fonts.width(px) as f64, (px * self.config.line) as f64);
         let size = LogicalSize::new(cell.0 * (WIDTH + 14) as f64, cell.1 * 34.0);
         let attrs = Window::default_attributes()
             .with_title("guion")
-            .with_theme(Some(Theme::Dark))
             .with_inner_size(size)
             .with_min_inner_size(LogicalSize::new(240.0, 160.0));
         #[cfg(target_os = "macos")]
@@ -676,7 +744,7 @@ impl ApplicationHandler for App {
                 w.set_cursor(CursorIcon::Text);
                 self.win = Some((w.clone(), s));
                 self.title();
-                self.resized();
+                self.dress();
                 w.request_redraw();
             }
             Err(e) => {
@@ -715,6 +783,8 @@ impl ApplicationHandler for App {
                 self.view.update(&self.ed.buf);
                 self.view.follow(self.ed.buf.cur);
             }
+            WindowEvent::Focused(true) => self.configure(),
+            WindowEvent::ThemeChanged(_) => self.recolor(),
             WindowEvent::DroppedFile(p) => {
                 self.help = None;
                 self.leave(Then::Open(p));
@@ -805,8 +875,9 @@ mod tests {
         fs::create_dir_all(&d).unwrap();
         std::env::set_var("HOME", &d);
         std::env::remove_var("XDG_STATE_HOME");
+        std::env::remove_var("XDG_CONFIG_HOME");
         let mut a = App::new();
-        a.view.resize(900, 700, 16.0);
+        a.view.resize(900, 700, 16.0, 1.5);
         a.new_script();
 
         // write, undo, save under a new name
@@ -842,7 +913,7 @@ mod tests {
         assert!(!a.quit && a.prompt.is_none());
         a.write_recovery();
         let mut b = App::new();
-        b.view.resize(900, 700, 16.0);
+        b.view.resize(900, 700, 16.0, 1.5);
         b.open(&one);
         assert!(b.msg.contains("recovered") && b.ed.buf.dirty());
         assert_eq!(b.body(), a.body());
@@ -900,6 +971,23 @@ mod tests {
         a.mods = ModifiersState::empty();
         a.text("X");
         assert_eq!(a.body(), "X");
+
+        // settings apply on the way back to the window, without touching the text
+        let config = config::ensure().unwrap();
+        assert!(config.starts_with(&d));
+        a.configure();
+        assert!(a.trouble.is_none());
+        fs::write(&config, "theme = paper\nfont = Nope Mono\n").unwrap();
+        a.configure();
+        assert_eq!((a.config.dark.bg, a.msg.as_str()), (0xf6f3ea, "no font called Nope Mono"));
+        a.msg.clear();
+        a.configure(); // reported once
+        assert!(a.msg.is_empty() && a.trouble.is_some());
+        fs::write(&config, "theme = amber\n").unwrap();
+        a.configure();
+        assert!(a.trouble.is_none() && a.config.dark.bg == 0x14100a);
+        assert!(a.body() == "X" && a.ed.buf.dirty());
+
         a.cmd("a", false);
         a.named(Backspace);
         assert_eq!(a.body(), "");

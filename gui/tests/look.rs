@@ -1,10 +1,17 @@
 //! Paints without a window. GUION_SHOTS=dir also writes the pictures there.
+use guion::config;
 use guion::editor::Editor;
+use guion::font::Fonts;
 use guion::text::pos;
 use guion::view::{wrap, Bar, View};
 use std::io::Write;
+use std::rc::Rc;
 
 const SCRIPT: &str = "Title: Kettle\nAuthor: Someone\n\nINT. KITCHEN - NIGHT\n\nRain on the window. A kettle **screams** and nobody in the house gets up to stop it. It is *very* loud, _really_, \\*honest\\*.\n\n                    MARA\n               (quietly)\n          I told you not to come here again\n          and yet here you are.\n\n                    JOSÉ (V.O.)\n          ¿Qué? Señor, ***no***.\n\n[[check this]] She turns. /* cut\nthis too */ Back.\n\n                                                     CUT TO:\n\n# Act two\n\n= She learns.\n\nEXT. ROAD - DAY\n\n";
+
+fn view() -> View {
+    View::new(Rc::new(Fonts::built_in()), config::load(None).0.dark)
+}
 
 fn shot(name: &str, v: &mut View, e: &Editor, w: usize, h: usize, bar: &Bar) -> Vec<u32> {
     let mut px = vec![0u32; w * h];
@@ -25,15 +32,15 @@ fn paints_at_any_size() {
     e.tab();
     e.type_text("m");
     let bar = Bar { left: "kettle.fountain +", right: "F1 help   1/1", prompt: false };
-    let mut v = View::new();
+    let mut v = view();
     for (name, w, h, px) in [("full", 1440, 1640, 32.0), ("wide", 2400, 900, 32.0), ("small", 620, 700, 26.0)] {
-        v.resize(w, h, px);
+        v.resize(w, h, px, 1.5);
         v.update(&e.buf);
         v.follow(e.buf.cur);
         shot(name, &mut v, &e, w, h, &bar);
     }
     for (w, h) in [(1, 1), (3, 500), (500, 3), (240, 160), (90, 90)] {
-        v.resize(w, h, 64.0);
+        v.resize(w, h, 64.0, 1.5);
         v.update(&e.buf);
         v.follow(e.buf.cur);
         shot("tiny", &mut v, &e, w, h, &Bar { left: "find: x", right: "", prompt: true });
@@ -43,8 +50,8 @@ fn paints_at_any_size() {
 #[test]
 fn clicks_and_arrows_agree_with_the_layout() {
     let e = Editor::new(SCRIPT);
-    let mut v = View::new();
-    v.resize(700, 900, 20.0);
+    let mut v = view();
+    v.resize(700, 900, 20.0, 1.5);
     v.update(&e.buf);
     for y in 0..e.buf.count() {
         for x in 0..=e.buf.line(y).chars().count() {
@@ -81,8 +88,8 @@ fn wraps_without_losing_text() {
 #[test]
 fn big_scripts_stay_fast() {
     let mut e = Editor::new(&SCRIPT.repeat(400)); // about 200 pages
-    let mut v = View::new();
-    v.resize(1440, 1640, 32.0);
+    let mut v = view();
+    v.resize(1440, 1640, 32.0, 1.5);
     v.update(&e.buf);
     e.buf.go(pos(0, 5000));
     let bar = Bar { left: "", right: "", prompt: false };
@@ -99,4 +106,22 @@ fn big_scripts_stay_fast() {
     if !cfg!(debug_assertions) {
         assert!(ms < 16.0);
     }
+}
+
+/// Every built-in theme and a few fonts, for GUION_SHOTS.
+#[test]
+fn themes_and_fonts() {
+    let e = Editor::new(SCRIPT);
+    let d = std::env::temp_dir().join(format!("guion-looks-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    for (theme, font) in [("mono", ""), ("paper", ""), ("amber", "Menlo"), ("green", "Monaspace Argon")] {
+        std::fs::write(d.join("config"), format!("theme = {theme}\n")).unwrap();
+        let (c, err) = config::load(Some(&d));
+        assert_eq!(err, None);
+        let fonts = Fonts::load(font).unwrap_or_else(|_| Fonts::built_in()); // may not be installed
+        let mut v = View::new(Rc::new(fonts), c.dark);
+        v.resize(1300, 900, 28.0, 1.5);
+        shot(theme, &mut v, &e, 1300, 900, &Bar { left: "kettle.fountain", right: "1/1", prompt: false });
+    }
+    std::fs::remove_dir_all(&d).unwrap();
 }

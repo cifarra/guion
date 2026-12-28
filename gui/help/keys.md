@@ -40,5 +40,6 @@
 ## View
 
     MOD-+  -  0       text size
+    MOD-,             settings: theme, colors, font
     F1                this page
     F2                Fountain markup

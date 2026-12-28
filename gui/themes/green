@@ -1,0 +1,9 @@
+background = #0b120d
+foreground = #7fc98f
+cursor-color = #b8f5c4
+selection-background = #1f4a2b
+
+scene = #b8f5c4
+character = #b8f5c4
+strong = #b8f5c4
+prompt = #b8f5c4

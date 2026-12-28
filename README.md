@@ -33,7 +33,16 @@ sheet with the micro version.
 On a Mac, `gui/mac/bundle.sh` builds Guion.app and installs it in
 /Applications.
 
-`F1` shows the keys. PDF export is only in the micro version for now.
+`F1` shows the keys. `Cmd-,` (`Ctrl-,` on Linux) opens the settings,
+`~/.config/guion/config`:
+
+    theme = light:paper,dark:mono
+    font = Menlo
+    font-size = 16
+    scene = #ffcc66 bold
+
+Themes are files in `~/.config/guion/themes`, and Ghostty themes work as they
+are. `guion --list-themes` lists what is available. PDF export is only in the micro version for now.
 
     cd gui && cargo test       # rules, painting, files, app
     gui/tests/micro.sh         # the same key scripts, replayed in micro

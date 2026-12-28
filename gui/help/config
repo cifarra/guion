@@ -1,0 +1,20 @@
+# Guion settings. Changes apply when you go back to the Guion window.
+
+# mono, paper, amber, green, a file in themes/ next to this one, or the
+# name of any Ghostty theme if Ghostty is installed.
+# To follow the system: theme = light:paper,dark:mono
+theme = mono
+
+# any monospaced font on this computer
+font = IBM Plex Mono
+font-size = 16
+line-height = 1.5
+
+# Any color of the theme can be changed here too, or in a theme file:
+# background, foreground, cursor-color, selection-background,
+# selection-foreground, and these, which also take bold, italic, underline
+# or plain: scene, action, character, dialogue, parenthetical, transition,
+# section, synopsis, note, title, markup, strong, emphasis, status, prompt
+#
+# scene = #ffcc66 bold
+# note = italic

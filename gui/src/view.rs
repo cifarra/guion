@@ -1,9 +1,10 @@
 //! Wrapping, scrolling and painting into a pixel buffer. No window needed.
 use crate::editor::{indent, WIDTH};
-use crate::style::{plain, styles, Style, BG, SELECT, STATUS, WHITE};
+use crate::font::{Fonts, Glyph, BOLD, ITALIC, REGULAR};
+use crate::style::{mix, styles, Element, Style, Theme};
 use crate::text::{len, pos, Buffer, Pos};
-use fontdue::{Font, FontSettings};
 use std::collections::HashMap;
+use std::rc::Rc;
 
 const PAGE: usize = 55; // lines per page
 
@@ -57,18 +58,12 @@ pub struct Bar<'a> {
     pub prompt: bool,
 }
 
-struct Glyph {
-    w: usize,
-    h: usize,
-    x: i32,
-    y: i32, // top, relative to the baseline
-    ink: Vec<u8>,
-}
-
 pub struct View {
-    fonts: [Font; 3],
-    glyphs: HashMap<(char, u8), Glyph>,
+    fonts: Rc<Fonts>,
+    theme: Theme,
+    glyphs: HashMap<(char, usize), Glyph>,
     px: f32,
+    line: f32,
     pub cw: usize,
     pub ch: usize,
     base: i32,
@@ -82,23 +77,14 @@ pub struct View {
     goal: Option<usize>,
 }
 
-impl Default for View {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl View {
-    pub fn new() -> Self {
-        let load = |b: &[u8]| Font::from_bytes(b, FontSettings::default()).expect("built-in font");
+    pub fn new(fonts: Rc<Fonts>, theme: Theme) -> Self {
         View {
-            fonts: [
-                load(include_bytes!("../fonts/IBMPlexMono-Regular.ttf")),
-                load(include_bytes!("../fonts/IBMPlexMono-Bold.ttf")),
-                load(include_bytes!("../fonts/IBMPlexMono-Italic.ttf")),
-            ],
+            fonts,
+            theme,
             glyphs: HashMap::new(),
             px: 0.0,
+            line: 0.0,
             cw: 1,
             ch: 1,
             base: 0,
@@ -113,14 +99,25 @@ impl View {
         }
     }
 
-    /// Set the window size and font size, both in real pixels.
-    pub fn resize(&mut self, w: usize, h: usize, px: f32) {
-        if px != self.px {
-            self.px = px;
+    /// Another empty view that looks the same.
+    pub fn like(&self) -> View {
+        View::new(self.fonts.clone(), self.theme.clone())
+    }
+    pub fn dress(&mut self, fonts: Rc<Fonts>, theme: Theme) {
+        (self.fonts, self.theme) = (fonts, theme);
+        self.px = 0.0; // measure and draw everything again
+        self.rev = None;
+    }
+
+    /// Set the window size and font size, both in real pixels, and the line
+    /// height in font sizes.
+    pub fn resize(&mut self, w: usize, h: usize, px: f32, line: f32) {
+        if (px, line) != (self.px, self.line) {
+            (self.px, self.line) = (px, line);
             self.glyphs.clear();
-            self.cw = (self.fonts[0].metrics('0', px).advance_width.round() as usize).max(1);
-            self.ch = ((px * 1.5).round() as usize).max(1);
-            self.base = (self.ch as f32 * 0.68).round() as i32;
+            self.cw = (self.fonts.width(px).round() as usize).max(1);
+            self.ch = ((px * line).round() as usize).max(1);
+            self.base = (px * (1.02 + (line - 1.5) / 2.0)).round() as i32;
         }
         (self.w, self.h) = (w, h);
         let cols = ((w / self.cw).saturating_sub(4)).clamp(8, WIDTH);
@@ -133,7 +130,7 @@ impl View {
     pub fn update(&mut self, b: &Buffer) {
         if self.rev != Some(b.rev) {
             self.rows = wrap(b.lines(), self.cols);
-            self.styles = styles(b.lines());
+            self.styles = styles(b.lines(), &self.theme);
             self.rev = Some(b.rev);
         }
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
@@ -232,7 +229,8 @@ impl View {
 
     pub fn paint(&mut self, out: &mut [u32], b: &Buffer, caret: bool, preedit: &str, bar: &Bar) {
         self.update(b);
-        out.fill(BG);
+        let theme = self.theme.clone();
+        out.fill(theme.bg);
         let (left, top, bottom) = (self.left() as i32, self.top() as i32, self.body() as i32);
         let sel = b.selection();
         let first = ((self.scroll as i32 - top).max(0) as usize) / self.ch;
@@ -248,8 +246,8 @@ impl View {
                 let mut st = self.styles[r.line][r.start + k];
                 let p = pos(r.start + k, r.line);
                 if sel.is_some_and(|(a, b)| a <= p && p < b) {
-                    self.fill(out, x, y, self.cw, self.ch, bottom, SELECT);
-                    st.fg = BG;
+                    self.fill(out, x, y, self.cw, self.ch, bottom, theme.select);
+                    st.fg = theme.select_text.unwrap_or(st.fg);
                 }
                 self.glyph(out, x, y, c, st, bottom);
             }
@@ -257,8 +255,8 @@ impl View {
         if caret {
             let (mut x, y) = self.caret(b.cur);
             for c in preedit.chars() {
-                self.fill(out, x, y, self.cw, self.ch, bottom, BG);
-                self.glyph(out, x, y, c, Style { under: true, ..plain(WHITE) }, bottom);
+                self.fill(out, x, y, self.cw, self.ch, bottom, theme.bg);
+                self.glyph(out, x, y, c, Style { under: true, ..theme.of(Element::Prompt) }, bottom);
                 x += self.cw as i32;
             }
             self.bar_caret(out, x, y, bottom);
@@ -272,7 +270,7 @@ impl View {
         let keep = if bar.prompt { fits } else { fits.saturating_sub(len(bar.right) + 2) };
         let skip = if bar.prompt { len(bar.left).saturating_sub(keep) } else { 0 };
         let mut x = left;
-        let st = plain(if bar.prompt { WHITE } else { STATUS });
+        let st = theme.of(if bar.prompt { Element::Prompt } else { Element::Status });
         for c in bar.left.chars().skip(skip).take(keep) {
             self.glyph(out, x, y, c, st, h);
             x += self.cw as i32;
@@ -282,7 +280,7 @@ impl View {
         } else if len(bar.right) <= fits {
             let mut x = left + ((fits - len(bar.right)) * self.cw) as i32;
             for c in bar.right.chars() {
-                self.glyph(out, x, y, c, plain(STATUS), h);
+                self.glyph(out, x, y, c, st, h);
                 x += self.cw as i32;
             }
         }
@@ -290,7 +288,7 @@ impl View {
 
     fn bar_caret(&self, out: &mut [u32], x: i32, y: i32, bottom: i32) {
         let w = (self.px / 9.0).round().max(1.0) as usize;
-        self.fill(out, x - w as i32 / 2, y + self.ch as i32 / 8, w, self.ch * 3 / 4, bottom, WHITE);
+        self.fill(out, x - w as i32 / 2, y + self.ch as i32 / 8, w, self.ch * 3 / 4, bottom, self.theme.cursor);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -310,12 +308,9 @@ impl View {
         if c.is_whitespace() || c.is_control() {
             return;
         }
-        let face = if st.bold { 1 } else if st.italic { 2 } else { 0 };
-        let (font, px) = (&self.fonts[face as usize], self.px);
-        let g = self.glyphs.entry((c, face)).or_insert_with(|| {
-            let (m, ink) = font.rasterize(c, px);
-            Glyph { w: m.width, h: m.height, x: m.xmin, y: -(m.ymin + m.height as i32), ink }
-        });
+        let face = if st.bold { BOLD } else if st.italic { ITALIC } else { REGULAR };
+        let (fonts, px) = (&self.fonts, self.px);
+        let g = self.glyphs.entry((c, face)).or_insert_with(|| fonts.draw(c, face, px));
         for gy in 0..g.h {
             let py = y + self.base + g.y + gy as i32;
             if py < 0 || py >= bottom {
@@ -323,17 +318,12 @@ impl View {
             }
             for gx in 0..g.w {
                 let px = x + g.x + gx as i32;
-                let a = g.ink[gy * g.w + gx] as u32;
+                let a = g.ink[gy * g.w + gx];
                 if a > 0 && px >= 0 && (px as usize) < self.w {
                     let d = &mut out[py as usize * self.w + px as usize];
-                    *d = blend(*d, st.fg, a);
+                    *d = mix(*d, st.fg, a as f32 / 255.0);
                 }
             }
         }
     }
-}
-
-fn blend(bg: u32, fg: u32, a: u32) -> u32 {
-    let mix = |s: u32| ((((fg >> s) & 255) * a + ((bg >> s) & 255) * (255 - a)) / 255) << s;
-    mix(16) | mix(8) | mix(0)
 }
