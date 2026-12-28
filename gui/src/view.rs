@@ -277,7 +277,10 @@ impl View {
         }
         if bar.prompt {
             self.bar_caret(out, x, y, h);
-        } else if len(bar.right) <= fits {
+        }
+        let used = if bar.prompt { len(bar.left) + 2 } else { 0 };
+        if used + len(bar.right) <= fits {
+            let st = theme.of(Element::Status);
             let mut x = left + ((fits - len(bar.right)) * self.cw) as i32;
             for c in bar.right.chars() {
                 self.glyph(out, x, y, c, st, h);

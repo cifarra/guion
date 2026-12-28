@@ -36,6 +36,16 @@ enum Prompt {
     Replace(PathBuf, Then), // overwrite an existing or changed file?
     Unsaved(Then),
     Find(String, Pos),
+    Theme(Box<Picker>),
+}
+
+/// Choosing a theme: what was typed, and the settings to go back to.
+struct Picker {
+    typed: String,
+    all: Vec<String>,
+    hits: Vec<usize>,
+    at: usize,
+    before: Config,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -255,6 +265,9 @@ impl App {
 
     /// Read the settings again and apply what changed.
     fn configure(&mut self) {
+        if matches!(self.prompt, Some(Prompt::Theme(_))) {
+            return;
+        }
         let (new, mut trouble) = config::load(config::dir().as_deref());
         if new.font != self.config.font {
             match Fonts::load(&new.font) {
@@ -273,9 +286,60 @@ impl App {
             self.trouble = trouble;
         }
     }
+    fn light(&self) -> bool {
+        self.config.auto && self.win.as_ref().and_then(|(w, _)| w.theme()) == Some(Theme::Light)
+    }
+    fn pick_theme(&mut self) {
+        self.help = None;
+        let all = config::theme_names();
+        let now = if self.light() { &self.config.light_name } else { &self.config.dark_name };
+        let at = all.iter().position(|n| n == now).unwrap_or(0);
+        let hits = (0..all.len()).collect();
+        self.prompt = Some(Prompt::Theme(Box::new(Picker { typed: String::new(), all, hits, at, before: self.config.clone() })));
+    }
+    fn picker_key(&mut self, mut p: Box<Picker>, key: &Key, text: Option<&str>) {
+        let n = p.hits.len();
+        match key {
+            Key::Named(NamedKey::Enter) => {
+                if n == 0 {
+                    return;
+                }
+                if let Err(e) = config::keep_theme(&self.config) {
+                    self.msg = format!("theme not kept: {e}");
+                }
+                return;
+            }
+            Key::Named(NamedKey::ArrowDown) if n > 0 => p.at = (p.at + 1) % n,
+            Key::Named(NamedKey::ArrowUp) if n > 0 => p.at = (p.at + n - 1) % n,
+            _ => {
+                if *key == Key::Named(NamedKey::Backspace) {
+                    p.typed.pop();
+                } else if let Some(t) = text {
+                    p.typed.extend(t.chars().filter(|c| !c.is_control()));
+                }
+                let want = p.typed.to_lowercase();
+                let was = p.hits.get(p.at).copied();
+                p.hits = (0..p.all.len()).filter(|&i| p.all[i].to_lowercase().contains(&want)).collect();
+                p.at = p.hits.iter().position(|&i| Some(i) == was).unwrap_or(0);
+            }
+        }
+        if let Some(&i) = p.hits.get(p.at) {
+            self.config = config::preview(config::dir().as_deref(), &self.config, &p.all[i], self.light());
+            self.dress();
+        } else {
+            self.config = p.before.clone();
+            self.dress();
+        }
+        self.prompt = Some(Prompt::Theme(p));
+    }
+    fn cancel_prompt(&mut self) {
+        if let Some(Prompt::Theme(p)) = self.prompt.take() {
+            self.config = p.before;
+            self.dress();
+        }
+    }
     fn colors(&self) -> Colors {
-        let light = self.win.as_ref().and_then(|(w, _)| w.theme()) == Some(Theme::Light);
-        if self.config.auto && light { self.config.light.clone() } else { self.config.dark.clone() }
+        if self.light() { self.config.light.clone() } else { self.config.dark.clone() }
     }
     fn dress(&mut self) {
         if let Some((w, _)) = &self.win {
@@ -330,10 +394,18 @@ impl App {
             }
             Some(Prompt::Replace(p, _)) => (format!("{} exists. overwrite? y/n ", name(p)), true),
             Some(Prompt::Unsaved(_)) => ("unsaved changes: s save, d discard, esc cancel ".into(), true),
+            Some(Prompt::Theme(p)) => (format!("theme: {}", p.typed), true),
             None if self.msg.is_empty() => (file + star, false),
             None => (self.msg.clone(), false),
         };
-        let right = format!("F1 help   {page}/{pages}");
+        let right = match &self.prompt {
+            Some(Prompt::Theme(p)) => match p.hits.get(p.at) {
+                Some(&i) => format!("{}  {}/{}", p.all[i], p.at + 1, p.hits.len()),
+                None => "no match".into(),
+            },
+            Some(_) => String::new(),
+            None => format!("F1 help   {page}/{pages}"),
+        };
         let bar = Bar { left: &left, right: &right, prompt };
 
         let Some((_, surface)) = &mut self.win else { return };
@@ -444,9 +516,12 @@ impl App {
     /// Keys while a prompt is open.
     fn prompt_key(&mut self, key: &Key, text: Option<&str>) {
         let shift = self.mods.shift_key();
-        let Some(mut p) = self.prompt.take() else { return };
         if *key == Key::Named(NamedKey::Escape) {
-            return;
+            return self.cancel_prompt();
+        }
+        let Some(mut p) = self.prompt.take() else { return };
+        if let Prompt::Theme(p) = p {
+            return self.picker_key(p, key, text);
         }
         let dir = base(self.path.as_deref());
         match &mut p {
@@ -462,6 +537,7 @@ impl App {
                 }
                 return;
             }
+            Prompt::Theme(_) => return, // handled above
             Prompt::Replace(path, then) => {
                 match text.map(str::to_lowercase).as_deref() {
                     Some("y") => self.write(path.clone(), then.clone()),
@@ -532,6 +608,7 @@ impl App {
             }
             "s" => self.save(Then::Stay),
             "o" => self.prompt = Some(Prompt::Open(String::new())),
+            "t" => self.pick_theme(),
             "n" => self.leave(Then::New),
             "q" | "w" => self.leave(Then::Quit),
             "f" => {
@@ -684,7 +761,7 @@ impl App {
         if self.help.is_some() || matches!(self.prompt, Some(Prompt::Unsaved(_) | Prompt::Replace(..))) {
             return;
         }
-        self.prompt = None;
+        self.cancel_prompt();
         self.msg.clear();
         self.view.update(&self.ed.buf);
         let p = self.view.hit(self.mouse.x, self.mouse.y);
@@ -862,6 +939,9 @@ mod tests {
             self.key(&Key::Character(c.into()), Some(c));
             self.mods = ModifiersState::empty();
         }
+        fn view_bg(&self) -> u32 {
+            self.colors().bg
+        }
         fn body(&self) -> String {
             self.ed.buf.text()
         }
@@ -987,6 +1067,32 @@ mod tests {
         a.configure();
         assert!(a.trouble.is_none() && a.config.dark.bg == 0x14100a);
         assert!(a.body() == "X" && a.ed.buf.dirty());
+
+        // the switcher: filter, preview, back out, keep
+        a.cmd("t", false);
+        a.text("PAP");
+        assert_eq!((a.config.dark_name.as_str(), a.view_bg()), ("paper", 0xf6f3ea));
+        a.named(Escape);
+        assert_eq!(a.view_bg(), 0x14100a);
+        assert_eq!(fs::read_to_string(&config).unwrap(), "theme = amber\n");
+        fs::write(&config, "# mine\ntheme = amber\nnote = #ff0000\n").unwrap();
+        a.cmd("t", false);
+        a.named(ArrowDown); // the one after amber
+        a.named(Enter);
+        assert_eq!(fs::read_to_string(&config).unwrap(), "# mine\ntheme = green\nnote = #ff0000\n");
+        a.configure();
+        assert!(a.prompt.is_none() && a.view_bg() == 0x0b120d);
+        a.cmd("t", false);
+        a.text("zzzz"); // nothing matches: stays as it was
+        a.named(Enter);
+        assert_eq!(a.config.dark_name, "green");
+        fs::write(&config, "theme = light:paper,dark:mono\n").unwrap();
+        a.configure();
+        a.cmd("t", false);
+        a.text("amber");
+        a.named(Enter);
+        assert_eq!(fs::read_to_string(&config).unwrap(), "theme = light:paper,dark:amber\n");
+        assert!(a.body() == "X");
 
         a.cmd("a", false);
         a.named(Backspace);

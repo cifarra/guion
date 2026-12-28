@@ -16,6 +16,8 @@ const BUILT_IN: [(&str, &str); 4] = [
 pub struct Config {
     pub light: Theme,
     pub dark: Theme,
+    pub light_name: String,
+    pub dark_name: String,
     /// Follow the system instead of always using `dark`.
     pub auto: bool,
     pub font: String,
@@ -49,9 +51,14 @@ pub fn load(dir: Option<&Path>) -> (Config, Option<String>) {
             String::new()
         })
     });
+    let c = build(&text, dir, &mut errs);
+    (c, errs.into_iter().next())
+}
+
+fn build(text: &str, dir: Option<&Path>, errs: &mut Vec<String>) -> Config {
     let (mut theme, mut font, mut size, mut line) = ("mono".to_string(), "IBM Plex Mono".to_string(), 16.0, 1.5);
     let mut own = vec![];
-    for (n, k, v) in pairs(&text) {
+    for (n, k, v) in pairs(text) {
         let mut bad = |m: String| errs.push(format!("config line {n}: {m}"));
         let mut number = |to: &mut f32, lo: f32, hi: f32| match v.parse::<f32>() {
             Ok(x) if (lo..=hi).contains(&x) => *to = x,
@@ -110,9 +117,44 @@ pub fn load(dir: Option<&Path>) -> (Config, Option<String>) {
         }
         t
     };
+    let (light_name, dark_name) = (light.to_string(), dark.to_string());
     let dark = make(dark);
     let light = if auto { make(light) } else { dark.clone() };
-    (Config { light, dark, auto, font, size, line }, errs.into_iter().next())
+    Config { light, dark, light_name, dark_name, auto, font, size, line }
+}
+
+/// The settings as they would be with another theme on the `light` or dark
+/// side. Without `auto` there is only one side.
+pub fn preview(dir: Option<&Path>, now: &Config, name: &str, light: bool) -> Config {
+    let text = dir.and_then(|d| file::load(&d.join("config")).ok()).map_or(String::new(), |l| l.text);
+    let c = build(&with_theme(&text, name), dir, &mut vec![]);
+    let mut new = now.clone();
+    if light || !now.auto {
+        (new.light, new.light_name) = (c.light, name.to_string());
+    }
+    if !light || !now.auto {
+        (new.dark, new.dark_name) = (c.dark, name.to_string());
+    }
+    new
+}
+
+/// Write the themes of `c` into the config file, leaving the rest alone.
+pub fn keep_theme(c: &Config) -> std::io::Result<()> {
+    let path = ensure()?;
+    let old = file::load(&path)?;
+    let value = if c.auto { format!("light:{},dark:{}", c.light_name, c.dark_name) } else { c.dark_name.clone() };
+    file::save(&path, &with_theme(&old.text, &value), old.crlf).map(|_| ())
+}
+
+fn with_theme(text: &str, value: &str) -> String {
+    let new = format!("theme = {value}");
+    let at = pairs(text).filter(|p| p.1 == "theme").last().map(|p| p.0 - 1);
+    let mut lines: Vec<&str> = text.lines().collect();
+    match at {
+        Some(i) => lines[i] = &new,
+        None => lines.push(&new),
+    }
+    lines.join("\n") + "\n"
 }
 
 /// Numbered key = value lines. A line without `=` has an empty value.

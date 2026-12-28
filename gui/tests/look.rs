@@ -39,6 +39,8 @@ fn paints_at_any_size() {
         v.follow(e.buf.cur);
         shot(name, &mut v, &e, w, h, &bar);
     }
+    v.resize(1300, 500, 28.0, 1.5);
+    shot("picker", &mut v, &e, 1300, 500, &Bar { left: "theme: gruv", right: "Gruvbox Dark  3/12", prompt: true });
     for (w, h) in [(1, 1), (3, 500), (500, 3), (240, 160), (90, 90)] {
         v.resize(w, h, 64.0, 1.5);
         v.update(&e.buf);

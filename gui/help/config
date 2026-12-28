@@ -2,6 +2,7 @@
 
 # mono, paper, amber, green, a file in themes/ next to this one, or the
 # name of any Ghostty theme if Ghostty is installed.
+# Cmd-T (Ctrl-T on Linux) in Guion tries them out and writes this line.
 # To follow the system: theme = light:paper,dark:mono
 theme = mono
 

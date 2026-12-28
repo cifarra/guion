@@ -33,7 +33,8 @@ sheet with the micro version.
 On a Mac, `gui/mac/bundle.sh` builds Guion.app and installs it in
 /Applications.
 
-`F1` shows the keys. `Cmd-,` (`Ctrl-,` on Linux) opens the settings,
+`F1` shows the keys (`Ctrl` instead of `Cmd` on Linux). `Cmd-T` switches
+themes with a live preview. `Cmd-,` opens the settings,
 `~/.config/guion/config`:
 
     theme = light:paper,dark:mono
