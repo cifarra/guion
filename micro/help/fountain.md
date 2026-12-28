@@ -5,8 +5,8 @@
 
 ## Scenes
 
-    INT. KITCHEN - NIGHT      also EXT.  EST.  INT./EXT.  I/E
-    .THE VOID                 any other heading: start with .
+    INT. KITCHEN - NIGHT      also EXT. EST. INT./EXT. I/E
+    .THE VOID                 any other: start with .
     INT. KITCHEN - DAY #12A#  scene number
 
 ## Action
@@ -19,7 +19,7 @@
 ## Dialogue
 
     MARA                      name in capitals
-    MARA (V.O.)               voice-over; also (O.S.) (CONT'D)
+    MARA (V.O.)               also (O.S.) (CONT'D)
     @McCLANE                  name with lower case
     (quietly)                 parenthetical, on its own line
     JOE ^                     speaks at the same time as the
@@ -60,7 +60,7 @@
 
 ## Good to know
 
-    ~la la                    lyric: never re-wrapped here, but
-                              the PDF export prints the ~
+    ~la la                    lyric: never re-wrapped here;
+                              the PDF shows the ~
 
   Full spec: fountain.io/syntax

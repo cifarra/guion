@@ -1,0 +1,23 @@
+# leaving empty slots, joining lines, forced names
+Tab
+Backspace
+type a
+Enter
+Tab
+Enter
+type b
+Enter
+Tab
+type @McCLANE
+Enter
+type hi
+ShiftEnter
+type yo
+---
+a
+
+b
+
+                    @McCLANE
+          hi
+          yo

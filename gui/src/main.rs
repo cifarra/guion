@@ -1,0 +1,922 @@
+#![forbid(unsafe_code)]
+use scribe::editor::{sp, Editor, WIDTH};
+use scribe::file::{self, Stamp};
+use scribe::text::{Buffer, Pos};
+use scribe::view::{Bar, View};
+use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::window::{CursorIcon, Theme, Window, WindowId};
+
+const MAC: bool = cfg!(target_os = "macos");
+const FONT: f32 = 16.0;
+const RECOVER: Duration = Duration::from_secs(3);
+
+type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
+
+#[derive(Clone)]
+enum Then {
+    Stay,
+    Quit,
+    New,
+    Open(PathBuf),
+}
+
+enum Prompt {
+    Open(String),
+    SaveAs(String, Then),
+    Replace(PathBuf, Then), // overwrite an existing or changed file?
+    Unsaved(Then),
+    Find(String, Pos),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Sheet {
+    Keys,
+    Fountain,
+}
+
+struct App {
+    win: Option<(Rc<Window>, Surface)>,
+    ed: Editor,
+    view: View,
+    path: Option<PathBuf>,
+    crlf: bool,
+    stamp: Stamp,
+    help: Option<(Sheet, Buffer, View)>,
+    prompt: Option<Prompt>,
+    msg: String,
+    found: String,
+    preedit: String,
+    mods: ModifiersState,
+    mouse: PhysicalPosition<f64>,
+    drag: bool,
+    clicks: (u32, Instant, Pos),
+    zoom: f32,
+    clip: Option<arboard::Clipboard>,
+    recover_at: Option<Instant>,
+    recovered_rev: u64,
+    quit: bool,
+}
+
+fn main() {
+    let mut args = std::env::args_os().skip(1);
+    let arg = args.next();
+    match arg.as_ref().and_then(|a| a.to_str()) {
+        Some("--version" | "-V") => return println!("scribe-gui {}", env!("CARGO_PKG_VERSION")),
+        Some("--help" | "-h") => return println!("usage: scribe-gui [file]"),
+        _ => {}
+    }
+    let mut app = App::new();
+    match arg {
+        Some(a) => {
+            let p = file::resolve(&a.to_string_lossy(), &base(None));
+            app.open(&p);
+            if app.path.is_none() {
+                eprintln!("scribe-gui: {}", app.msg);
+                std::process::exit(1);
+            }
+        }
+        None => app.new_script(),
+    }
+    let mut b = EventLoop::builder();
+    #[cfg(target_os = "macos")]
+    {
+        // the stock menu's Quit would skip the unsaved-changes question
+        use winit::platform::macos::EventLoopBuilderExtMacOS;
+        b.with_default_menu(false);
+    }
+    let run = b.build().and_then(|l| l.run_app(&mut app));
+    if let Err(e) = run {
+        app.write_recovery();
+        eprintln!("scribe-gui: {e}");
+        std::process::exit(1);
+    }
+}
+
+/// Folder that typed paths are relative to.
+fn base(path: Option<&Path>) -> PathBuf {
+    let home = || std::env::var_os("HOME").map_or(PathBuf::from("/"), PathBuf::from);
+    path.and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok().filter(|d| d != Path::new("/")))
+        .unwrap_or_else(home)
+}
+
+impl App {
+    fn new() -> Self {
+        App {
+            win: None,
+            ed: Editor::new(""),
+            view: View::new(),
+            path: None,
+            crlf: false,
+            stamp: None,
+            help: None,
+            prompt: None,
+            msg: String::new(),
+            found: String::new(),
+            preedit: String::new(),
+            mods: ModifiersState::empty(),
+            mouse: PhysicalPosition::new(0.0, 0.0),
+            drag: false,
+            clicks: (0, Instant::now(), Pos::default()),
+            zoom: 1.0,
+            clip: None,
+            recover_at: None,
+            recovered_rev: 0,
+            quit: false,
+        }
+    }
+
+    // files
+
+    fn set(&mut self, text: &str, path: Option<PathBuf>, crlf: bool, stamp: Stamp) {
+        self.ed = Editor::new(text);
+        (self.path, self.crlf, self.stamp) = (path, crlf, stamp);
+        self.view.reset();
+        self.recover_at = None;
+        self.recovered_rev = 0;
+        self.msg.clear();
+        // unsaved work from a crash comes back as one undoable change
+        let kept = self.recovery().and_then(|r| std::fs::read_to_string(r).ok());
+        if let Some(kept) = kept.filter(|k| k.trim_end() != text.trim_end()) {
+            let (a, b) = (Pos::default(), self.ed.buf.end());
+            self.ed.buf.begin(false);
+            self.ed.buf.replace(a, b, &kept);
+            self.ed.buf.finish();
+            self.recovered_rev = self.ed.buf.rev;
+            self.msg = "recovered unsaved changes, undo to discard".into();
+        }
+        self.title();
+    }
+    fn new_script(&mut self) {
+        self.set("", None, false, None);
+    }
+    fn open(&mut self, p: &Path) {
+        match file::load(p) {
+            Ok(l) => self.set(&l.text, Some(p.to_path_buf()), l.crlf, l.stamp),
+            Err(e) => {
+                self.msg = format!("{}: {e}", name(p));
+                self.recovered_rev = u64::MAX; // still editing: back up again
+            }
+        }
+    }
+    fn save(&mut self, then: Then) {
+        match self.path.clone() {
+            None => {
+                self.prompt = Some(Prompt::SaveAs(String::new(), then));
+            }
+            Some(p) if file::stamp(&p) != self.stamp => self.prompt = Some(Prompt::Replace(p, then)),
+            Some(p) => self.write(p, then),
+        }
+    }
+    fn write(&mut self, p: PathBuf, then: Then) {
+        match file::save(&p, &self.ed.buf.text(), self.crlf) {
+            Ok(stamp) => {
+                self.drop_recovery();
+                self.stamp = stamp;
+                self.path = Some(p);
+                self.ed.buf.mark_saved();
+                self.msg = "saved".into();
+                self.title();
+                self.then(then);
+            }
+            Err(e) => self.msg = format!("not saved: {e}"),
+        }
+    }
+    /// Do `then`, asking first if there is unsaved work.
+    fn leave(&mut self, then: Then) {
+        if self.ed.buf.dirty() {
+            self.prompt = Some(Prompt::Unsaved(then));
+        } else {
+            self.then(then);
+        }
+    }
+    fn then(&mut self, then: Then) {
+        match then {
+            Then::Stay => {}
+            Then::Quit => self.quit = true,
+            Then::New => self.new_script(),
+            Then::Open(p) => self.open(&p),
+        }
+    }
+    fn recovery(&self) -> Option<PathBuf> {
+        file::recovery(self.path.as_deref())
+    }
+    fn drop_recovery(&mut self) {
+        if let Some(r) = self.recovery() {
+            let _ = std::fs::remove_file(r);
+        }
+        self.recover_at = None;
+        self.recovered_rev = self.ed.buf.rev;
+    }
+    fn write_recovery(&mut self) {
+        self.recover_at = None;
+        if !self.ed.buf.dirty() {
+            return self.drop_recovery();
+        }
+        self.recovered_rev = self.ed.buf.rev;
+        if let Some(r) = self.recovery() {
+            if let Err(e) = file::write_recovery(&r, &self.ed.buf.text()) {
+                self.msg = format!("no crash backup: {e}");
+            }
+        }
+    }
+
+    fn title(&self) {
+        if let Some((w, _)) = &self.win {
+            w.set_title(&self.path.as_deref().map_or("untitled".into(), name));
+        }
+    }
+
+    // drawing
+
+    fn px(&self, w: &Window) -> f32 {
+        FONT * self.zoom * w.scale_factor() as f32
+    }
+
+    fn draw(&mut self) {
+        let Some((win, _)) = &self.win else { return };
+        let (win, size) = (win.clone(), win.inner_size());
+        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
+        let (pw, ph, px) = (size.width as usize, size.height as usize, self.px(&win));
+
+        let (page, pages) = {
+            self.view.update(&self.ed.buf);
+            self.view.pages(self.ed.buf.cur)
+        };
+        let file = self.path.as_deref().map_or("untitled".into(), name);
+        let star = if self.ed.buf.dirty() { " +" } else { "" };
+        let (left, prompt) = match &self.prompt {
+            Some(Prompt::Open(s)) => (format!("open: {s}"), true),
+            Some(Prompt::SaveAs(s, _)) => (format!("save as: {s}"), true),
+            Some(Prompt::Find(s, _)) => (format!("find: {s}"), true),
+            Some(Prompt::Replace(p, _)) if self.path.as_ref() == Some(p) => {
+                ("changed on disk. overwrite? y/n ".into(), true)
+            }
+            Some(Prompt::Replace(p, _)) => (format!("{} exists. overwrite? y/n ", name(p)), true),
+            Some(Prompt::Unsaved(_)) => ("unsaved changes: s save, d discard, esc cancel ".into(), true),
+            None if self.msg.is_empty() => (file + star, false),
+            None => (self.msg.clone(), false),
+        };
+        let right = format!("F1 help   {page}/{pages}");
+        let bar = Bar { left: &left, right: &right, prompt };
+
+        let Some((_, surface)) = &mut self.win else { return };
+        if surface.resize(w, h).is_err() {
+            return;
+        }
+        let Ok(mut out) = surface.buffer_mut() else { return };
+        match &mut self.help {
+            Some((_, buf, view)) => {
+                view.resize(pw, ph, px);
+                view.paint(&mut out, buf, false, "", &bar);
+            }
+            None => {
+                self.view.paint(&mut out, &self.ed.buf, !prompt, &self.preedit, &bar);
+                let (x, y) = self.view.caret(self.ed.buf.cur);
+                let (cw, ch) = (self.view.cw as u32, self.view.ch as u32);
+                win.set_ime_cursor_area(PhysicalPosition::new(x, y), PhysicalSize::new(cw, ch));
+            }
+        }
+        win.pre_present_notify();
+        let _ = out.present();
+    }
+
+    fn resized(&mut self) {
+        let Some((win, _)) = &self.win else { return };
+        let (win, size) = (win.clone(), win.inner_size());
+        self.view.resize(size.width as usize, size.height as usize, self.px(&win));
+        self.view.update(&self.ed.buf);
+        self.view.follow(self.ed.buf.cur);
+    }
+
+    // input
+
+    fn toggle_help(&mut self, sheet: Sheet) {
+        if self.help.as_ref().is_some_and(|h| h.0 == sheet) {
+            self.help = None;
+            return;
+        }
+        let text = match sheet {
+            Sheet::Keys => include_str!("../help/keys.md").replace("MOD", if MAC { "Cmd" } else { "Ctrl" }),
+            Sheet::Fountain => {
+                let t = include_str!("../../micro/help/fountain.md");
+                let body = t.split_once('\n').map_or(t, |(_, b)| b);
+                format!("# Fountain{}(F2 or Esc closes, F1 keys)\n{body}", sp(14))
+            }
+        };
+        self.help = Some((sheet, Buffer::new(&text), View::new()));
+    }
+
+    fn copy(&mut self) -> bool {
+        let Some((a, b)) = self.ed.buf.selection() else { return false };
+        let text = self.ed.buf.slice(a, b);
+        match self.clipboard().and_then(|c| c.set_text(text)) {
+            Ok(()) => true,
+            Err(e) => {
+                self.msg = format!("copy failed: {e}");
+                false
+            }
+        }
+    }
+    fn clipboard(&mut self) -> Result<&mut arboard::Clipboard, arboard::Error> {
+        if self.clip.is_none() {
+            self.clip = Some(arboard::Clipboard::new()?);
+        }
+        self.clip.as_mut().ok_or(arboard::Error::ClipboardNotSupported)
+    }
+    fn paste(&mut self) {
+        let Ok(text) = self.clipboard().and_then(|c| c.get_text()) else { return };
+        match &mut self.prompt {
+            Some(Prompt::Open(s) | Prompt::SaveAs(s, _) | Prompt::Find(s, _)) => {
+                s.extend(text.lines().next().unwrap_or("").chars().filter(|c| !c.is_control()));
+                self.find_typed();
+            }
+            Some(_) => {}
+            None => self.ed.paste(&text),
+        }
+    }
+
+    fn find_typed(&mut self) {
+        if let Some(Prompt::Find(s, from)) = &self.prompt {
+            let (s, from) = (s.clone(), *from);
+            self.select(&s, from, false);
+        }
+    }
+    fn select(&mut self, what: &str, from: Pos, back: bool) {
+        if let Some((a, b)) = self.ed.buf.find(what, from, back) {
+            self.ed.buf.anchor = Some(a);
+            self.ed.buf.cur = b;
+            self.msg.clear();
+        } else {
+            self.ed.buf.go(from);
+            if !what.is_empty() {
+                self.msg = format!("not found: {what}");
+            }
+        }
+    }
+    fn find_next(&mut self, back: bool) {
+        let what = match &self.prompt {
+            Some(Prompt::Find(s, _)) => s.clone(),
+            _ => self.found.clone(),
+        };
+        let cur = self.ed.buf.cur;
+        let from = self.ed.buf.selection().map_or(cur, |(a, b)| if back { a } else { b });
+        self.select(&what, from, back);
+        self.found = what;
+    }
+
+    /// Keys while a prompt is open.
+    fn prompt_key(&mut self, key: &Key, text: Option<&str>) {
+        let shift = self.mods.shift_key();
+        let Some(mut p) = self.prompt.take() else { return };
+        if *key == Key::Named(NamedKey::Escape) {
+            return;
+        }
+        let dir = base(self.path.as_deref());
+        match &mut p {
+            Prompt::Unsaved(then) => {
+                let then = then.clone();
+                match text.map(str::to_lowercase).as_deref() {
+                    Some("s") => self.save(then),
+                    Some("d") => {
+                        self.drop_recovery();
+                        self.then(then);
+                    }
+                    _ => self.prompt = Some(p),
+                }
+                return;
+            }
+            Prompt::Replace(path, then) => {
+                match text.map(str::to_lowercase).as_deref() {
+                    Some("y") => self.write(path.clone(), then.clone()),
+                    Some("n") => {}
+                    _ => self.prompt = Some(p),
+                }
+                return;
+            }
+            Prompt::Open(s) | Prompt::SaveAs(s, _) if *key == Key::Named(NamedKey::Tab) => {
+                if let Some(full) = file::complete(s, &dir) {
+                    *s = full;
+                }
+            }
+            Prompt::Open(s) if *key == Key::Named(NamedKey::Enter) => {
+                if !s.trim().is_empty() {
+                    let to = file::resolve(s, &dir);
+                    self.leave(Then::Open(to));
+                }
+                return;
+            }
+            Prompt::SaveAs(s, then) if *key == Key::Named(NamedKey::Enter) => {
+                if !s.trim().is_empty() {
+                    let to = file::resolve(s, &dir);
+                    if file::stamp(&to).is_some() {
+                        self.prompt = Some(Prompt::Replace(to, then.clone()));
+                    } else {
+                        self.write(to, then.clone());
+                    }
+                }
+                return;
+            }
+            Prompt::Find(..) if *key == Key::Named(NamedKey::Enter) => {
+                self.prompt = Some(p);
+                return self.find_next(shift);
+            }
+            Prompt::Open(s) | Prompt::SaveAs(s, _) | Prompt::Find(s, _) => {
+                if *key == Key::Named(NamedKey::Backspace) {
+                    s.pop();
+                } else if let Some(t) = text {
+                    s.extend(t.chars().filter(|c| !c.is_control()));
+                }
+            }
+        }
+        if let Prompt::Find(s, _) = &p {
+            self.found = s.clone();
+        }
+        self.prompt = Some(p);
+        self.find_typed();
+    }
+
+    fn shortcut(&mut self, c: &str, shift: bool) {
+        // these work anywhere
+        match c {
+            "+" | "=" => return self.zoom_by(1.1),
+            "-" | "_" => return self.zoom_by(1.0 / 1.1),
+            "0" => return self.zoom_by(0.0),
+            "v" => return self.paste(),
+            "g" => return self.find_next(shift),
+            _ => {}
+        }
+        if self.prompt.is_some() {
+            return;
+        }
+        match c {
+            "s" if shift => {
+                self.prompt = Some(Prompt::SaveAs(String::new(), Then::Stay));
+            }
+            "s" => self.save(Then::Stay),
+            "o" => self.prompt = Some(Prompt::Open(String::new())),
+            "n" => self.leave(Then::New),
+            "q" | "w" => self.leave(Then::Quit),
+            "f" => {
+                self.help = None;
+                let from = self.ed.buf.selection().map_or(self.ed.buf.cur, |s| s.0);
+                self.prompt = Some(Prompt::Find(String::new(), from));
+            }
+            _ if self.help.is_some() => {}
+            "z" if shift => drop(self.ed.buf.redo()),
+            "z" => drop(self.ed.buf.undo()),
+            "y" => drop(self.ed.buf.redo()),
+            "c" => drop(self.copy()),
+            "x" => {
+                if self.copy() {
+                    self.ed.delete(false);
+                }
+            }
+            "a" => {
+                self.ed.buf.anchor = Some(Pos::default());
+                self.ed.buf.cur = self.ed.buf.end();
+            }
+            "r" => self.ed.reflow(),
+            "l" => self.ed.format(),
+            _ => {}
+        }
+    }
+    fn zoom_by(&mut self, k: f32) {
+        self.zoom = if k == 0.0 { 1.0 } else { (self.zoom * k).clamp(0.5, 4.0) };
+        self.resized();
+    }
+
+    fn go(&mut self, p: Pos, shift: bool) {
+        let b = &mut self.ed.buf;
+        b.seal();
+        if shift {
+            b.anchor = b.anchor.or(Some(b.cur));
+            b.cur = p;
+        } else {
+            b.go(p);
+        }
+    }
+
+    fn key(&mut self, key: &Key, typed: Option<&str>) {
+        let m = self.mods;
+        let (shift, alt) = (m.shift_key(), m.alt_key());
+        let main = if MAC { m.super_key() } else { m.control_key() };
+        let word = if MAC { alt } else { main };
+        let was = self.ed.buf.rev;
+        self.msg.clear();
+
+        match key {
+            Key::Named(NamedKey::F1) => return self.toggle_help(Sheet::Keys),
+            Key::Named(NamedKey::F2) => return self.toggle_help(Sheet::Fountain),
+            Key::Named(NamedKey::F3) => {
+                self.find_next(shift);
+                return self.view.follow(self.ed.buf.cur);
+            }
+            Key::Character(c) if main && (MAC || !alt) => {
+                let (cur, was) = (self.ed.buf.cur, self.ed.buf.rev);
+                self.shortcut(&c.to_lowercase(), shift);
+                self.view.forget_column();
+                if (self.ed.buf.cur, self.ed.buf.rev) != (cur, was) {
+                    self.view.update(&self.ed.buf);
+                    self.view.follow(self.ed.buf.cur);
+                }
+                return;
+            }
+            _ => {}
+        }
+        // Ctrl on a Mac and Super on Linux never type
+        let text = typed.filter(|_| !m.super_key() && (!m.control_key() || alt));
+        if self.prompt.is_some() {
+            self.prompt_key(key, text);
+            self.view.update(&self.ed.buf);
+            return self.view.follow(self.ed.buf.cur);
+        }
+        if let Some((_, buf, view)) = &mut self.help {
+            let page = view.page_rows() as f32;
+            let by = match key {
+                Key::Named(NamedKey::Escape) => {
+                    self.help = None;
+                    return;
+                }
+                Key::Named(NamedKey::ArrowUp) => -1.0,
+                Key::Named(NamedKey::ArrowDown) => 1.0,
+                Key::Named(NamedKey::PageUp) => -page,
+                Key::Named(NamedKey::PageDown | NamedKey::Space) => page,
+                _ => 0.0,
+            };
+            view.scroll += by * view.ch as f32;
+            return view.update(buf);
+        }
+
+        self.view.update(&self.ed.buf);
+        let b = &self.ed.buf;
+        let cur = b.cur;
+        if let Key::Named(k) = key {
+            let page = self.view.page_rows() as isize;
+            let up_down = |v: &mut View, by| Some(v.vertical(cur, by));
+            let sel = b.selection().filter(|_| !shift);
+            let to = match k {
+                NamedKey::ArrowUp | NamedKey::ArrowDown if alt => self.ed.scene(*k == NamedKey::ArrowUp),
+                NamedKey::ArrowUp if main => Some(Pos::default()),
+                NamedKey::ArrowDown if main => Some(b.end()),
+                NamedKey::ArrowUp => up_down(&mut self.view, -1),
+                NamedKey::ArrowDown => up_down(&mut self.view, 1),
+                NamedKey::PageUp => up_down(&mut self.view, -page),
+                NamedKey::PageDown => up_down(&mut self.view, page),
+                NamedKey::Home if main => Some(Pos::default()),
+                NamedKey::End if main => Some(b.end()),
+                NamedKey::Home => Some(self.view.row_ends(cur).0),
+                NamedKey::End => Some(self.view.row_ends(cur).1),
+                NamedKey::ArrowLeft if MAC && main => Some(self.view.row_ends(cur).0),
+                NamedKey::ArrowRight if MAC && main => Some(self.view.row_ends(cur).1),
+                NamedKey::ArrowLeft if word => Some(b.word_left(cur)),
+                NamedKey::ArrowRight if word => Some(b.word_right(cur)),
+                NamedKey::ArrowLeft => Some(sel.map_or_else(|| b.left(cur), |s| s.0)),
+                NamedKey::ArrowRight => Some(sel.map_or_else(|| b.right(cur), |s| s.1)),
+                _ => None,
+            };
+            if let Some(p) = to {
+                self.go(p, shift);
+                if !matches!(k, NamedKey::ArrowUp | NamedKey::ArrowDown | NamedKey::PageUp | NamedKey::PageDown) {
+                    self.view.forget_column();
+                }
+                return self.view.follow(p);
+            }
+        }
+        match key {
+            Key::Named(NamedKey::Enter) if shift || alt => self.ed.soft_break(),
+            Key::Named(NamedKey::Enter) => self.ed.enter(),
+            Key::Named(NamedKey::Tab) => self.ed.tab(),
+            Key::Named(NamedKey::Backspace) => self.ed.backspace(word),
+            Key::Named(NamedKey::Delete) => self.ed.delete(word),
+            Key::Named(NamedKey::Escape) => self.ed.buf.anchor = None,
+            _ => {
+                if let Some(t) = text.filter(|t| !t.chars().any(char::is_control)) {
+                    self.ed.type_text(t);
+                }
+            }
+        }
+        if self.ed.buf.rev != was || self.ed.buf.cur != cur {
+            self.view.forget_column();
+            self.view.update(&self.ed.buf);
+            self.view.follow(self.ed.buf.cur);
+        }
+    }
+
+    fn press(&mut self) {
+        if self.help.is_some() || matches!(self.prompt, Some(Prompt::Unsaved(_) | Prompt::Replace(..))) {
+            return;
+        }
+        self.prompt = None;
+        self.msg.clear();
+        self.view.update(&self.ed.buf);
+        let p = self.view.hit(self.mouse.x, self.mouse.y);
+        let (n, when, at) = self.clicks;
+        let n = if when.elapsed() < Duration::from_millis(400) && at == p { n % 3 + 1 } else { 1 };
+        self.clicks = (n, Instant::now(), p);
+        self.view.forget_column();
+        self.go(p, self.mods.shift_key());
+        self.drag = n == 1;
+        let b = &mut self.ed.buf;
+        if n > 1 {
+            let (a, z) = if n == 2 { b.word_at(p) } else { (Pos { x: 0, ..p }, b.clamp(Pos { x: usize::MAX, ..p })) };
+            b.anchor = Some(a);
+            b.cur = z;
+        }
+    }
+}
+
+fn name(p: &Path) -> String {
+    p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned()
+}
+
+impl ApplicationHandler for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.win.is_some() {
+            return;
+        }
+        let cell = (FONT as f64 * 0.6, FONT as f64 * 1.5);
+        let size = LogicalSize::new(cell.0 * (WIDTH + 14) as f64, cell.1 * 34.0);
+        let attrs = Window::default_attributes()
+            .with_title("scribe")
+            .with_theme(Some(Theme::Dark))
+            .with_inner_size(size)
+            .with_min_inner_size(LogicalSize::new(240.0, 160.0));
+        #[cfg(target_os = "macos")]
+        let attrs = {
+            use winit::platform::macos::WindowAttributesExtMacOS;
+            attrs
+                .with_titlebar_transparent(true)
+                .with_title_hidden(true)
+                .with_fullsize_content_view(true)
+        };
+        #[cfg(target_os = "linux")]
+        let attrs = {
+            use winit::platform::wayland::WindowAttributesExtWayland;
+            attrs.with_name("scribe", "scribe")
+        };
+        let made = (|| -> Result<_, Box<dyn std::error::Error>> {
+            let w = Rc::new(el.create_window(attrs)?);
+            let ctx = softbuffer::Context::new(w.clone())?;
+            let s = softbuffer::Surface::new(&ctx, w.clone())?;
+            Ok((w, s))
+        })();
+        match made {
+            Ok((w, s)) => {
+                w.set_ime_allowed(true);
+                w.set_cursor(CursorIcon::Text);
+                self.win = Some((w.clone(), s));
+                self.title();
+                self.resized();
+                w.request_redraw();
+            }
+            Err(e) => {
+                eprintln!("scribe-gui: cannot open a window: {e}");
+                self.quit = true;
+                el.exit();
+            }
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, ev: WindowEvent) {
+        let mut redraw = true;
+        match ev {
+            WindowEvent::RedrawRequested => {
+                self.draw();
+                redraw = false;
+            }
+            WindowEvent::CloseRequested => self.leave(Then::Quit),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.resized(),
+            WindowEvent::ModifiersChanged(m) => {
+                self.mods = m.state();
+                redraw = false;
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                self.key(&event.logical_key, event.text.as_deref())
+            }
+            WindowEvent::Ime(Ime::Preedit(s, _)) => self.preedit = s,
+            WindowEvent::Ime(Ime::Commit(s)) => {
+                self.preedit.clear();
+                if self.prompt.is_some() {
+                    self.prompt_key(&Key::Unidentified(winit::keyboard::NativeKey::Unidentified), Some(&s));
+                } else if self.help.is_none() {
+                    self.ed.type_text(&s);
+                }
+                self.view.forget_column();
+                self.view.update(&self.ed.buf);
+                self.view.follow(self.ed.buf.cur);
+            }
+            WindowEvent::DroppedFile(p) => {
+                self.help = None;
+                self.leave(Then::Open(p));
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let (view, buf) = match &mut self.help {
+                    Some((_, b, v)) => (v, &*b),
+                    None => (&mut self.view, &self.ed.buf),
+                };
+                view.scroll -= match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y * 3.0 * view.ch as f32,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32,
+                };
+                view.update(buf);
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.mouse = position;
+                redraw = self.drag;
+                if self.drag {
+                    let p = self.view.hit(position.x, position.y);
+                    self.go(p, true);
+                    self.view.follow(p);
+                }
+            }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
+                ElementState::Pressed => self.press(),
+                ElementState::Released => self.drag = false,
+            },
+            _ => redraw = false,
+        }
+        if self.quit {
+            return el.exit();
+        }
+        if self.ed.buf.rev != self.recovered_rev && self.recover_at.is_none() {
+            self.recover_at = Some(Instant::now() + RECOVER);
+        }
+        if let (true, Some((w, _))) = (redraw, &self.win) {
+            w.request_redraw();
+        }
+    }
+
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.recover_at.is_some_and(|t| t <= Instant::now()) {
+            self.write_recovery();
+        }
+        el.set_control_flow(self.recover_at.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+    }
+
+    /// Also reached when the system ends the app, e.g. on logout.
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        if !self.quit {
+            self.write_recovery();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    impl App {
+        fn named(&mut self, k: NamedKey) {
+            self.key(&Key::Named(k), None);
+        }
+        fn text(&mut self, s: &str) {
+            for c in s.chars() {
+                let c = c.to_string();
+                self.key(&Key::Character(c.as_str().into()), Some(&c));
+            }
+        }
+        fn cmd(&mut self, c: &str, shift: bool) {
+            let main = if MAC { ModifiersState::SUPER } else { ModifiersState::CONTROL };
+            self.mods = main | if shift { ModifiersState::SHIFT } else { ModifiersState::empty() };
+            self.key(&Key::Character(c.into()), Some(c));
+            self.mods = ModifiersState::empty();
+        }
+        fn body(&self) -> String {
+            self.ed.buf.text()
+        }
+    }
+
+    /// One test, because HOME is shared by the whole process.
+    #[test]
+    fn a_working_day() {
+        use NamedKey::*;
+        let d = std::env::temp_dir().join(format!("scribe-app-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        std::env::set_var("HOME", &d);
+        std::env::remove_var("XDG_STATE_HOME");
+        let mut a = App::new();
+        a.view.resize(900, 700, 16.0);
+        a.new_script();
+
+        // write, undo, save under a new name
+        a.text("int. a - day");
+        a.named(Enter);
+        a.text("Rain falls. Rain stops.");
+        assert_eq!(a.body(), "INT. A - DAY\n\nRain falls. Rain stops.");
+        a.cmd("z", false);
+        assert_eq!(a.body(), "INT. A - DAY\n\nRain falls. Rain ");
+        a.cmd("z", true);
+        a.cmd("s", false);
+        assert!(matches!(a.prompt, Some(Prompt::SaveAs(..))));
+        a.text("~/one");
+        a.named(Enter);
+        let one = d.join("one.fountain");
+        assert_eq!(fs::read_to_string(&one).unwrap(), "INT. A - DAY\n\nRain falls. Rain stops.\n");
+        assert!(!a.ed.buf.dirty());
+
+        // find, find next, replace the match by typing
+        a.cmd("f", false);
+        a.text("rain");
+        a.named(Enter);
+        a.named(Escape);
+        a.text("Snow");
+        assert_eq!(a.body(), "INT. A - DAY\n\nRain falls. Snow stops.");
+
+        // quitting asks; escape cancels; the crash backup is on disk
+        a.cmd("q", false);
+        assert!(!a.quit && matches!(a.prompt, Some(Prompt::Unsaved(_))));
+        a.text("x"); // not an answer
+        assert!(a.prompt.is_some());
+        a.named(Escape);
+        assert!(!a.quit && a.prompt.is_none());
+        a.write_recovery();
+        let mut b = App::new();
+        b.view.resize(900, 700, 16.0);
+        b.open(&one);
+        assert!(b.msg.contains("recovered") && b.ed.buf.dirty());
+        assert_eq!(b.body(), a.body());
+        b.cmd("z", false);
+        assert_eq!(b.body(), "INT. A - DAY\n\nRain falls. Rain stops.\n");
+        b.write_recovery(); // clean again, so the backup goes
+        assert!(!b.recovery().unwrap().exists());
+
+        // someone else changed the file: ask before overwriting
+        fs::write(&one, "from elsewhere, longer than it was before").unwrap();
+        a.cmd("s", false);
+        assert!(matches!(a.prompt, Some(Prompt::Replace(..))));
+        a.text("n");
+        assert!(fs::read_to_string(&one).unwrap().starts_with("from elsewhere"));
+        a.cmd("s", false);
+        a.text("y");
+        assert!(fs::read_to_string(&one).unwrap().contains("Snow"));
+
+        // save as onto an existing file asks too
+        fs::write(d.join("two.fountain"), "two").unwrap();
+        a.cmd("s", true);
+        a.text("tw");
+        a.named(Tab);
+        a.named(Enter);
+        assert!(matches!(a.prompt, Some(Prompt::Replace(..))));
+        a.named(Escape);
+        assert_eq!(fs::read_to_string(d.join("two.fountain")).unwrap(), "two");
+
+        // open with unsaved work: discard, then a bad file keeps the current one
+        a.text("!");
+        a.cmd("o", false);
+        a.text("two.fountain");
+        a.named(Enter);
+        a.text("d");
+        assert_eq!(a.body(), "two");
+        fs::write(d.join("bad.bin"), [0xffu8, 0]).unwrap();
+        a.cmd("o", false);
+        a.text("bad.bin");
+        a.named(Enter);
+        assert!(a.msg.contains("UTF-8") && a.body() == "two");
+
+        // help takes the keys and gives them back
+        a.named(F1);
+        a.text("zzz");
+        a.named(F2);
+        assert!(a.help.as_ref().is_some_and(|h| h.0 == Sheet::Fountain));
+        a.named(Escape);
+        assert!(a.help.is_none() && a.body() == "two");
+
+        // shift+enter, select all, shift+arrows
+        a.named(End);
+        a.mods = ModifiersState::SHIFT;
+        a.named(Enter);
+        a.named(ArrowUp);
+        a.mods = ModifiersState::empty();
+        a.text("X");
+        assert_eq!(a.body(), "X");
+        a.cmd("a", false);
+        a.named(Backspace);
+        assert_eq!(a.body(), "");
+        a.cmd("q", false);
+        a.text("d");
+        assert!(a.quit);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn help_fits_the_page() {
+        let mut a = App::new();
+        for sheet in [Sheet::Keys, Sheet::Fountain] {
+            a.toggle_help(sheet);
+            for l in a.help.as_ref().unwrap().1.lines() {
+                assert!(l.chars().count() <= WIDTH, "{l}");
+            }
+        }
+    }
+}

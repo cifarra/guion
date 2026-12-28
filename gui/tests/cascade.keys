@@ -1,0 +1,19 @@
+|                    BOB
+|          This is a flush left speech from
+|          another application that is quite
+|          long indeed.
+|
+|End.
+Down
+End
+type  extra words
+ShiftEnter
+type ~la la
+---
+                    BOB
+          This is a flush left speech from
+          extra words
+          ~la la another application
+          that is quite long indeed.
+
+End.

@@ -1,0 +1,66 @@
+|INT. A - DAY
+|
+|                    MARA (V.O.)
+|          Hi.
+|
+|                    JOSÉ
+|          Hey.
+|
+|                    MARCUS
+|          Yo.
+|
+|
+DocEnd
+Tab
+type m
+Enter
+type one
+Enter
+Tab
+type mara
+Enter
+type two
+Enter
+Tab
+type jo
+Tab
+type  (v.o.)
+Enter
+type three
+Enter
+Tab
+type mar
+Backspace
+Enter
+type four
+Enter
+type jos
+Tab
+Enter
+type five
+---
+INT. A - DAY
+
+                    MARA (V.O.)
+          Hi.
+
+                    JOSÉ
+          Hey.
+
+                    MARCUS
+          Yo.
+
+                    MARCUS
+          one
+
+                    MARA
+          two
+
+                    JOSÉ (V.O.)
+          three
+
+                    MAR
+          four
+
+                    JOSÉ
+          five

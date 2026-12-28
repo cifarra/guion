@@ -1,0 +1,50 @@
+# title page, scene, action, dialogue, transition
+type Title: Kettle
+Enter
+type Author: Someone
+Enter
+Enter
+type int. kitchen - night
+Enter
+type Rain on the window. A kettle **screams** and nobody in the house gets up.
+Enter
+Tab
+type mara
+Enter
+Tab
+type quietly
+Enter
+type I told you not to come here again and yet here you are dripping on my floor like an old dog, señor.
+Enter
+type josé
+Tab
+Enter
+type Hello.
+Enter
+type CUT TO:
+Enter
+type ext. road - day
+Enter
+type Nothing.
+---
+Title: Kettle
+Author: Someone
+
+INT. KITCHEN - NIGHT
+
+Rain on the window. A kettle **screams** and nobody in the house gets up.
+
+                    MARA
+               (quietly)
+          I told you not to come here again
+          and yet here you are dripping on my
+          floor like an old dog, señor.
+
+                    JOSÉ
+          Hello.
+
+                                                     CUT TO:
+
+EXT. ROAD - DAY
+
+Nothing.
