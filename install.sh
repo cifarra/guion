@@ -18,6 +18,6 @@ link() {
 (cd micro && find . -type f ! -name '.*' ! -name '*.micro-backup' | sed 's|^\./||') | while read -r f; do
 	link "$here/micro/$f" "$HOME/.config/micro/$f"
 done
-link "$here/bin/scribe" "$HOME/.local/bin/scribe"
+link "$here/bin/guion-term" "$HOME/.local/bin/guion-term"
 
 for c in micro uvx; do command -v $c >/dev/null || echo "missing: $c"; done

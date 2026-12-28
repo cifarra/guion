@@ -1,6 +1,6 @@
 //! Replays tests/*.keys. tests/micro.sh replays the same files in micro.
-use scribe::editor::Editor;
-use scribe::text::{len, pos};
+use guion::editor::Editor;
+use guion::text::{len, pos};
 
 #[test]
 fn key_scripts() {

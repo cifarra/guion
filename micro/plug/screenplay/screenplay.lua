@@ -441,7 +441,7 @@ function pdf(bp)
         -- screenplain only knows @names at the margin
         'sed "s/^ *@/@/" "$1" | uvx -q --exclude-newer 2026-12-27T00:00:00Z ' ..
         '--from screenplain==0.12.0 screenplain --format pdf > "$t" ' ..
-        '&& mv -f "$t" "$2" && ${SCRIBE_OPEN:-open} "$2"',
+        '&& mv -f "$t" "$2" && ${GUION_OPEN:-open} "$2"',
         "sh", src, dst }, nil, nil, pdfdone)
     return true
 end

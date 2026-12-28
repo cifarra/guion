@@ -36,11 +36,11 @@
 
 ## From the terminal
 
-    scribe kettle     opens kettle.fountain
+    guion-term kettle opens kettle.fountain
 
-## Files               (all live in ~/gits/scribe)
+## Files               (all live in ~/gits/guion)
 
     micro/plug/screenplay/screenplay.lua   behaviour
     micro/colorschemes/mono.micro          greys
     micro/help/                            these pages
-    bin/scribe                             font, window
+    bin/guion-term                         font, window

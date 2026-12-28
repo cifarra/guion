@@ -1,13 +1,13 @@
 [package]
-name = "scribe-gui"
+name = "guion"
 version = "0.1.0"
 edition = "2021"
 description = "A small, fast Fountain screenplay editor"
-repository = "https://github.com/cifarra/scribe"
+repository = "https://github.com/cifarra/guion"
 publish = false
 
 [lib]
-name = "scribe"
+name = "guion"
 
 [dependencies]
 winit = "0.30.13"

@@ -92,13 +92,13 @@ pub fn save(path: &Path, text: &str, crlf: bool) -> io::Result<Stamp> {
 pub fn recovery(path: Option<&Path>) -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
     let dir = if cfg!(target_os = "macos") {
-        home.join("Library/Application Support/scribe")
+        home.join("Library/Application Support/guion")
     } else {
         std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .unwrap_or_else(|| home.join(".local/state"))
-            .join("scribe")
+            .join("guion")
     };
     let id = path.map_or(0, |p| {
         let p = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());

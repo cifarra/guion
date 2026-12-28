@@ -1,7 +1,7 @@
-//! Paints without a window. SCRIBE_SHOTS=dir also writes the pictures there.
-use scribe::editor::Editor;
-use scribe::text::pos;
-use scribe::view::{wrap, Bar, View};
+//! Paints without a window. GUION_SHOTS=dir also writes the pictures there.
+use guion::editor::Editor;
+use guion::text::pos;
+use guion::view::{wrap, Bar, View};
 use std::io::Write;
 
 const SCRIPT: &str = "Title: Kettle\nAuthor: Someone\n\nINT. KITCHEN - NIGHT\n\nRain on the window. A kettle **screams** and nobody in the house gets up to stop it. It is *very* loud, _really_, \\*honest\\*.\n\n                    MARA\n               (quietly)\n          I told you not to come here again\n          and yet here you are.\n\n                    JOSÉ (V.O.)\n          ¿Qué? Señor, ***no***.\n\n[[check this]] She turns. /* cut\nthis too */ Back.\n\n                                                     CUT TO:\n\n# Act two\n\n= She learns.\n\nEXT. ROAD - DAY\n\n";
@@ -9,7 +9,7 @@ const SCRIPT: &str = "Title: Kettle\nAuthor: Someone\n\nINT. KITCHEN - NIGHT\n\n
 fn shot(name: &str, v: &mut View, e: &Editor, w: usize, h: usize, bar: &Bar) -> Vec<u32> {
     let mut px = vec![0u32; w * h];
     v.paint(&mut px, &e.buf, !bar.prompt, "", bar);
-    if let Ok(dir) = std::env::var("SCRIBE_SHOTS") {
+    if let Ok(dir) = std::env::var("GUION_SHOTS") {
         let mut f = std::fs::File::create(format!("{dir}/{name}.ppm")).unwrap();
         writeln!(f, "P6 {w} {h} 255").unwrap();
         let b: Vec<u8> = px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]).collect();

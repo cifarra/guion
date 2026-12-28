@@ -1,6 +1,6 @@
 """Draws the app icon, a bound script with the cursor as the I of INT.
 
-    uvx --with pillow --with numpy python mac/icon.py mac/Scribe.icns
+    uvx --with pillow --with numpy python mac/icon.py mac/Guion.icns
 """
 import sys
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# scribe [file] - open a script in its own page-sized Ghostty window
+# guion-term [file] - open a script in its own page-sized Ghostty window
 # Ghostty 1.4 counts the padding twice when sizing: 50 here gives a 62-column page
 f=${1:-untitled}
 case $f in *.*) ;; *) f=$f.fountain ;; esac

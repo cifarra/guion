@@ -1,8 +1,8 @@
 #![forbid(unsafe_code)]
-use scribe::editor::{sp, Editor, WIDTH};
-use scribe::file::{self, Stamp};
-use scribe::text::{Buffer, Pos};
-use scribe::view::{Bar, View};
+use guion::editor::{sp, Editor, WIDTH};
+use guion::file::{self, Stamp};
+use guion::text::{Buffer, Pos};
+use guion::view::{Bar, View};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -69,8 +69,8 @@ fn main() {
     let mut args = std::env::args_os().skip(1);
     let arg = args.next();
     match arg.as_ref().and_then(|a| a.to_str()) {
-        Some("--version" | "-V") => return println!("scribe-gui {}", env!("CARGO_PKG_VERSION")),
-        Some("--help" | "-h") => return println!("usage: scribe-gui [file]"),
+        Some("--version" | "-V") => return println!("guion {}", env!("CARGO_PKG_VERSION")),
+        Some("--help" | "-h") => return println!("usage: guion [file]"),
         _ => {}
     }
     let mut app = App::new();
@@ -79,7 +79,7 @@ fn main() {
             let p = file::resolve(&a.to_string_lossy(), &base(None));
             app.open(&p);
             if app.path.is_none() {
-                eprintln!("scribe-gui: {}", app.msg);
+                eprintln!("guion: {}", app.msg);
                 std::process::exit(1);
             }
         }
@@ -95,7 +95,7 @@ fn main() {
     let run = b.build().and_then(|l| l.run_app(&mut app));
     if let Err(e) = run {
         app.write_recovery();
-        eprintln!("scribe-gui: {e}");
+        eprintln!("guion: {e}");
         std::process::exit(1);
     }
 }
@@ -647,7 +647,7 @@ impl ApplicationHandler for App {
         let cell = (FONT as f64 * 0.6, FONT as f64 * 1.5);
         let size = LogicalSize::new(cell.0 * (WIDTH + 14) as f64, cell.1 * 34.0);
         let attrs = Window::default_attributes()
-            .with_title("scribe")
+            .with_title("guion")
             .with_theme(Some(Theme::Dark))
             .with_inner_size(size)
             .with_min_inner_size(LogicalSize::new(240.0, 160.0));
@@ -662,7 +662,7 @@ impl ApplicationHandler for App {
         #[cfg(target_os = "linux")]
         let attrs = {
             use winit::platform::wayland::WindowAttributesExtWayland;
-            attrs.with_name("scribe", "scribe")
+            attrs.with_name("guion", "guion")
         };
         let made = (|| -> Result<_, Box<dyn std::error::Error>> {
             let w = Rc::new(el.create_window(attrs)?);
@@ -680,7 +680,7 @@ impl ApplicationHandler for App {
                 w.request_redraw();
             }
             Err(e) => {
-                eprintln!("scribe-gui: cannot open a window: {e}");
+                eprintln!("guion: cannot open a window: {e}");
                 self.quit = true;
                 el.exit();
             }
@@ -801,7 +801,7 @@ mod tests {
     #[test]
     fn a_working_day() {
         use NamedKey::*;
-        let d = std::env::temp_dir().join(format!("scribe-app-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("guion-app-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
         std::env::set_var("HOME", &d);
         std::env::remove_var("XDG_STATE_HOME");

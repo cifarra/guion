@@ -1,7 +1,10 @@
-# scribe
+# guion
 
-A small, monochrome screenplay editor: [micro](https://micro-editor.github.io)
-plus one plugin that lays out [Fountain](https://fountain.io) as you type.
+A small, monochrome screenplay editor. *Guion* is Spanish for screenplay.
+
+It lays out [Fountain](https://fountain.io) as you type, and comes in two
+forms: a plugin and theme for [micro](https://micro-editor.github.io), and a
+native app for macOS and Linux.
 
 The layout is real spaces, which Fountain ignores on everything but action,
 so files stay portable.
@@ -11,7 +14,7 @@ so files stay portable.
     brew install micro uv
     ./install.sh
 
-This symlinks `micro/` into `~/.config/micro` and `bin/scribe` into
+This symlinks `micro/` into `~/.config/micro` and `bin/guion-term` into
 `~/.local/bin`, so edits here are live. The launcher needs macOS, Ghostty and
 IBM Plex Mono; without them, open a `.fountain` file in micro directly.
 
@@ -25,9 +28,9 @@ Rust, with the font built in. It shares the files, the rules and the Fountain
 sheet with the micro version.
 
     cargo install --locked --path gui
-    scribe-gui kettle
+    guion kettle
 
-On a Mac, `gui/mac/bundle.sh` builds Scribe.app and installs it in
+On a Mac, `gui/mac/bundle.sh` builds Guion.app and installs it in
 /Applications.
 
 `F1` shows the keys. PDF export is only in the micro version for now.
@@ -37,7 +40,7 @@ On a Mac, `gui/mac/bundle.sh` builds Scribe.app and installs it in
 
 ## Use
 
-    scribe kettle      # opens kettle.fountain
+    guion-term kettle  # opens kettle.fountain
 
 `Ctrl-g` shows the keys, `Alt-g` the Fountain markup.
 
@@ -47,5 +50,5 @@ On a Mac, `gui/mac/bundle.sh` builds Scribe.app and installs it in
     micro/syntax/            Fountain highlighting
     micro/colorschemes/      mono
     micro/help/              the two cheat sheets
-    bin/scribe               window size and font
+    bin/guion-term           window size and font
     gui/                     the native app; font under the OFL

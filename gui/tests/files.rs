@@ -1,10 +1,10 @@
-use scribe::file::*;
+use guion::file::*;
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 
 #[test]
 fn saving() {
-    let d = std::env::temp_dir().join(format!("scribe-test-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("guion-test-{}", std::process::id()));
     fs::create_dir_all(&d).unwrap();
     let f = d.join("a.fountain");
     assert!(load(&f).unwrap().stamp.is_none());
