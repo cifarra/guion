@@ -9,6 +9,18 @@ native app for macOS and Linux.
 The layout is real spaces, which Fountain ignores on everything but action,
 so files stay portable.
 
+<p align="center">
+  <img src="docs/godfather.png" width="620" alt="A scene from The Godfather in the default black theme">
+</p>
+<p align="center">
+  <img src="docs/colmena.png" width="49%" alt="A scene in Spanish from El espíritu de la colmena in the light paper theme">
+  <img src="docs/haine.png" width="49%" alt="A scene in French from La Haine in the Gruvbox Dark theme">
+</p>
+
+<sub>Themes: `mono`, `paper`, and Ghostty's Gruvbox Dark with Monaspace Xenon.
+Dialogue briefly quoted from *The Godfather* (1972), *El espíritu de la colmena*
+(1973) and *La Haine* (1995); the descriptions are our own.</sub>
+
 ## Install
 
     brew install micro uv
