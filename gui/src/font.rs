@@ -11,6 +11,7 @@ pub const BUILT_IN: &str = "IBM Plex Mono";
 pub const REGULAR: usize = 0;
 pub const BOLD: usize = 1;
 pub const ITALIC: usize = 2;
+pub const BOLD_ITALIC: usize = 3;
 
 enum Data {
     Static(&'static [u8]),
@@ -64,8 +65,8 @@ pub struct Glyph {
 }
 
 pub struct Fonts {
-    faces: [Face; 3],
-    spare: Option<[Face; 3]>,
+    faces: [Face; 4],
+    spare: Option<[Face; 4]>,
     scale: RefCell<ScaleContext>,
 }
 
@@ -135,15 +136,16 @@ impl Library {
             self.face(name, FontStyle::Normal, FontWeight::NORMAL),
             self.face(name, FontStyle::Normal, FontWeight::BOLD),
             self.face(name, FontStyle::Italic, FontWeight::NORMAL),
+            self.face(name, FontStyle::Italic, FontWeight::BOLD),
         ];
-        let [Some(a), Some(b), Some(c)] = faces else {
+        let [Some(a), Some(b), Some(c), Some(d)] = faces else {
             return Err(format!("cannot read the font {name}"));
         };
         let width = a.advance('0');
-        if ![&a, &b, &c].iter().all(|f| f.is_even(width)) {
+        if ![&a, &b, &c, &d].iter().all(|f| f.is_even(width)) {
             return Err(format!("{name} is not monospaced"));
         }
-        Ok(Fonts { faces: [a, b, c], spare: Some(plex()), scale: RefCell::new(ScaleContext::new()) })
+        Ok(Fonts { faces: [a, b, c, d], spare: Some(plex()), scale: RefCell::new(ScaleContext::new()) })
     }
 
     /// Fonts that would work, built-in first.
@@ -160,11 +162,12 @@ impl Library {
     }
 }
 
-fn plex() -> [Face; 3] {
+fn plex() -> [Face; 4] {
     let face = |b| Face::new(Data::Static(b), 0, vec![]).expect("built-in font");
     [
         face(include_bytes!("../fonts/IBMPlexMono-Regular.ttf")),
         face(include_bytes!("../fonts/IBMPlexMono-Bold.ttf")),
         face(include_bytes!("../fonts/IBMPlexMono-Italic.ttf")),
+        face(include_bytes!("../fonts/IBMPlexMono-BoldItalic.ttf")),
     ]
 }

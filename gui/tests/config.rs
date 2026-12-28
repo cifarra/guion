@@ -65,6 +65,9 @@ fn fonts() {
     let mut lib = Library::default();
     assert!(lib.load("ibm plex mono").is_ok());
     assert_eq!(lib.load("No Such Font 123").err().unwrap(), "no font called No Such Font 123");
+    // four different faces
+    let ink: Vec<_> = (0..4).map(|f| lib.load("IBM Plex Mono").unwrap().draw('k', f, 40.0).ink).collect();
+    assert!((0..4).all(|a| (0..a).all(|b| ink[a] != ink[b])));
     let t = std::time::Instant::now();
     let names = lib.monospaced();
     println!("{} monospaced fonts in {:?}: {names:?}", names.len(), t.elapsed());

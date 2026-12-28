@@ -200,15 +200,8 @@ fn emphasis(c: &[char], from: usize, st: &mut [Style], theme: &Theme) {
             '_' => 1,
             _ => 0,
         };
-        let close = (n > 0 && c.get(i + n).is_some_and(|k| !k.is_whitespace()))
-            .then(|| {
-                (i + n + 1..(c.len() + 1).saturating_sub(n)).find(|&j| {
-                    c[j..j + n].iter().all(|&k| k == c[i])
-                        && !c[j - 1].is_whitespace()
-                        && c[j - 1] != '\\'
-                })
-            })
-            .flatten();
+        let opens = n > 0 && c.get(i + n).is_some_and(|k| !k.is_whitespace());
+        let close = if opens { closing(c, i + n, c[i], n) } else { None };
         let Some(j) = close else {
             i += n.max(1);
             continue;
@@ -226,4 +219,19 @@ fn emphasis(c: &[char], from: usize, st: &mut [Style], theme: &Theme) {
         emphasis(&c[i + n..j], from + i + n, st, theme);
         i = j + n;
     }
+}
+
+/// Where the `n` marks that end this emphasis start. Runs of another length
+/// belong to emphasis inside it, except that *** can end two at once.
+fn closing(c: &[char], from: usize, mark: char, n: usize) -> Option<usize> {
+    let mut j = from + 1;
+    while j < c.len() {
+        let run = c[j..].iter().take_while(|&&k| k == mark).count();
+        let ends = run > 0 && !c[j - 1].is_whitespace() && c[j - 1] != '\\';
+        if ends && (run == n || run == 3) {
+            return Some(j + run - n);
+        }
+        j += run.max(1);
+    }
+    None
 }

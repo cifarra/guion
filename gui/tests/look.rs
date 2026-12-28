@@ -7,7 +7,7 @@ use guion::view::{wrap, Bar, View};
 use std::io::Write;
 use std::rc::Rc;
 
-const SCRIPT: &str = "Title: Kettle\nAuthor: Someone\n\nINT. KITCHEN - NIGHT\n\nRain on the window. A kettle **screams** and nobody in the house gets up to stop it. It is *very* loud, _really_, \\*honest\\*.\n\n                    MARA\n               (quietly)\n          I told you not to come here again\n          and yet here you are.\n\n                    JOSÉ (V.O.)\n          ¿Qué? Señor, ***no***.\n\n[[check this]] She turns. /* cut\nthis too */ Back.\n\n                                                     CUT TO:\n\n# Act two\n\n= She learns.\n\nEXT. ROAD - DAY\n\n";
+const SCRIPT: &str = "Title: Kettle\nAuthor: Someone\n\nINT. KITCHEN - NIGHT\n\nRain on the window. A kettle **screams** and nobody in the house gets up to stop it. It is *very* loud, _really_, \\*honest\\*.\n\n                    MARA\n               (quietly)\n          I told you not to come here again\n          and yet here you are.\n\n                    JOSÉ (V.O.)\n          ¿Qué? Señor, ***no*** **a *b* c** *d **e** f*.\n\n[[check this]] She turns. /* cut\nthis too */ Back.\n\n                                                     CUT TO:\n\n# Act two\n\n= She learns.\n\nEXT. ROAD - DAY\n\n";
 
 fn view() -> View {
     View::new(Rc::new(Fonts::built_in()), config::load(None).0.dark)

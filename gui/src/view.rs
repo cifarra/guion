@@ -1,6 +1,6 @@
 //! Wrapping, scrolling and painting into a pixel buffer. No window needed.
 use crate::editor::{indent, WIDTH};
-use crate::font::{Fonts, Glyph, BOLD, ITALIC, REGULAR};
+use crate::font::{Fonts, Glyph, BOLD, BOLD_ITALIC, ITALIC, REGULAR};
 use crate::style::{mix, styles, Element, Style, Theme};
 use crate::text::{len, pos, Buffer, Pos};
 use std::collections::HashMap;
@@ -311,7 +311,12 @@ impl View {
         if c.is_whitespace() || c.is_control() {
             return;
         }
-        let face = if st.bold { BOLD } else if st.italic { ITALIC } else { REGULAR };
+        let face = match (st.bold, st.italic) {
+            (true, true) => BOLD_ITALIC,
+            (true, false) => BOLD,
+            (false, true) => ITALIC,
+            _ => REGULAR,
+        };
         let (fonts, px) = (&self.fonts, self.px);
         let g = self.glyphs.entry((c, face)).or_insert_with(|| fonts.draw(c, face, px));
         for gy in 0..g.h {
