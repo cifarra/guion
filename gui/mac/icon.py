@@ -1,11 +1,12 @@
-"""Draws the app icon, a bound script with the cursor as the I of INT.
+"""Draws the app icon, a bound script with the app's initial.
 
     uvx --with pillow --with numpy python mac/icon.py mac/Guion.icns
 """
 import sys
+from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 S = 2  # supersampling
 N = 1024 * S
@@ -16,12 +17,6 @@ alpha = np.zeros((N, N), np.float32)
 
 
 # shapes are signed distances: negative inside
-def rect(x, y, w, h, r):
-    qx = np.abs(X - x - w / 2) - w / 2 + r
-    qy = np.abs(Y - y - h / 2) - h / 2 + r
-    return np.hypot(np.maximum(qx, 0), np.maximum(qy, 0)) + np.minimum(np.maximum(qx, qy), 0) - r
-
-
 def circle(x, y, r):
     return np.hypot(X - x, Y - y) - r
 
@@ -57,9 +52,19 @@ for y in (262, 762):
 put(70, fill(circle(222, 515, 32)))
 put(6, fill(circle(222, 512, 30)))
 
-# the I
-for x, y, w, h in ((503, 297, 250, 58), (503, 669, 250, 58), (595, 297, 66, 430)):
-    put(255, fill(rect(x, y, w, h, 6)))
+# the G, in the editor's own typeface
+def letter(c, x, y, height):
+    path = Path(__file__).parent.parent / "fonts/IBMPlexMono-Bold.ttf"
+    size = 1000
+    l, t, r, b = ImageFont.truetype(path, size).getbbox(c)
+    font = ImageFont.truetype(path, size * height * S / (b - t))
+    img = Image.new("L", (N, N))
+    l, t, r, b = font.getbbox(c)
+    ImageDraw.Draw(img).text((x * S - (l + r) / 2, y * S - (t + b) / 2), c, 255, font)
+    return np.asarray(img, np.float32) / 255
+
+
+put(255, letter("G", 628, 512, 430))
 
 px = np.dstack([np.clip(rgb, 0, 255), alpha * 255]).astype(np.uint8)
 Image.fromarray(px, "RGBA").resize((1024, 1024), Image.LANCZOS).save(sys.argv[1])
