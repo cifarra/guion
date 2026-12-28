@@ -27,6 +27,9 @@ sheet with the micro version.
     cargo install --locked --path gui
     scribe-gui kettle
 
+On a Mac, `gui/mac/bundle.sh` builds Scribe.app and installs it in
+/Applications.
+
 `F1` shows the keys. PDF export is only in the micro version for now.
 
     cd gui && cargo test       # rules, painting, files, app
