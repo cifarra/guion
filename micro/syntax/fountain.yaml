@@ -1,0 +1,33 @@
+filetype: fountain
+
+detect:
+    filename: "\\.(fountain|spmd)$"
+
+# Elements are recognised by the columns the screenplay plugin puts them in.
+# Later rules win.
+rules:
+    - title: "(?i)^(title|credit|authors?|source|draft date|contact|copyright|notes):"
+    - dialogue: "^ {10}[^ ].*"
+    - paren: "^ {15}\\(.*"
+    - character: "^ {20}[^ ].*"
+    - transition: "^ {30,}[^ ].*"
+    - transition: "^[A-Z ]+ TO:$"
+    - transition: "^>.*"
+    - scene: "(?i)^(int|ext|est|int\\.?/ext|i/e)[. ].*"
+    - scene: "^\\.[^.].*"
+    - section: "^#+ .*"
+    - note: "^= .*"
+    - marker: "^===+ *$"
+    - emph: "\\*[^* ][^*]*\\*"
+    - strong: "\\*\\*[^* ][^*]*\\*\\*"
+    - under: "\\b_[^_]+_\\b"
+    - marker: "\\*+"
+    - marker: "\\b_|_\\b"
+    - note:
+        start: "\\[\\["
+        end: "\\]\\]"
+        rules: []
+    - note:
+        start: "/\\*"
+        end: "\\*/"
+        rules: []

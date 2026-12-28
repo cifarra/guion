@@ -1,0 +1,14 @@
+#!/bin/sh
+# scribe [file] - open a script in its own page-sized Ghostty window
+# Ghostty 1.4 counts the padding twice when sizing: 50 here gives a 62-column page
+f=${1:-untitled}
+case $f in *.*) ;; *) f=$f.fountain ;; esac
+case $f in /*) ;; *) f=$PWD/$f ;; esac
+exec open -na Ghostty.app --args \
+	--font-family= --font-family="IBM Plex Mono" --font-size=16 \
+	--background=111111 --foreground=b4b4b4 --cursor-color=ffffff \
+	--background-opacity=1 --cursor-style=bar \
+	--window-width=50 --window-height=35 \
+	--window-padding-x=56 --window-padding-y=36 --window-padding-balance=true \
+	--macos-titlebar-style=transparent --window-save-state=never \
+	--title=" " -e "$(command -v micro)" "$f"

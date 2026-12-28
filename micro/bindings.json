@@ -1,0 +1,10 @@
+{
+    "Tab": "lua:screenplay.tab|Autocomplete|IndentSelection|InsertTab",
+    "Alt-Enter": "lua:screenplay.softbreak|InsertNewline",
+    "Alt-Up": "lua:screenplay.prevscene|MoveLinesUp",
+    "Alt-Down": "lua:screenplay.nextscene|MoveLinesDown",
+    "Alt-q": "lua:screenplay.reflow",
+    "Ctrl-g": "lua:screenplay.help|ToggleHelp",
+    "Alt-g": "lua:screenplay.markup|ToggleHelp",
+    "Alt-p": "lua:screenplay.pdf"
+}

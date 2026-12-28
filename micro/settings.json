@@ -1,0 +1,16 @@
+{
+    "basename": true,
+    "colorscheme": "mono",
+    "cursorline": false,
+    "diffgutter": false,
+    "divreverse": false,
+    "matchbrace": false,
+    "ruler": false,
+    "savecursor": true,
+    "saveundo": true,
+    "scrollmargin": 6,
+    "softwrap": true,
+    "statusformatl": "$(filename) $(modified)",
+    "statusformatr": "$(screenplay.page)",
+    "wordwrap": true
+}
