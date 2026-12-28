@@ -62,6 +62,9 @@ pub struct Theme {
     pub cursor: u32,
     pub select: u32,
     pub select_text: Option<u32>,
+    pub font: String,
+    pub size: f32,
+    pub line: f32,
     elements: [Style; NAMES.len()],
 }
 
@@ -93,6 +96,9 @@ impl Theme {
             cursor: mix(fg, far, 0.7),
             select: mix(bg, fg, 0.3),
             select_text: None,
+            font: crate::font::BUILT_IN.into(),
+            size: 16.0,
+            line: 1.5,
             elements: [plain(fg); NAMES.len()],
         };
         for (e, s) in [

@@ -41,6 +41,7 @@
 
     MOD-+  -  0       text size
     MOD-T             try themes  (type, arrows, Enter)
+    Shift-MOD-T       try fonts
     MOD-,             settings: theme, colors, font
     F1                this page
     F2                Fountain markup

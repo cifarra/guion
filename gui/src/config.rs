@@ -20,9 +20,6 @@ pub struct Config {
     pub dark_name: String,
     /// Follow the system instead of always using `dark`.
     pub auto: bool,
-    pub font: String,
-    pub size: f32,
-    pub line: f32,
 }
 
 pub fn dir() -> Option<PathBuf> {
@@ -56,20 +53,12 @@ pub fn load(dir: Option<&Path>) -> (Config, Option<String>) {
 }
 
 fn build(text: &str, dir: Option<&Path>, errs: &mut Vec<String>) -> Config {
-    let (mut theme, mut font, mut size, mut line) = ("mono".to_string(), "IBM Plex Mono".to_string(), 16.0, 1.5);
+    let mut theme = "mono".to_string();
     let mut own = vec![];
     for (n, k, v) in pairs(text) {
-        let mut bad = |m: String| errs.push(format!("config line {n}: {m}"));
-        let mut number = |to: &mut f32, lo: f32, hi: f32| match v.parse::<f32>() {
-            Ok(x) if (lo..=hi).contains(&x) => *to = x,
-            _ => bad(format!("{k} must be {lo} to {hi}")),
-        };
         match k {
             "theme" => theme = v.to_string(),
-            "font" => font = v.to_string(),
-            "font-size" => number(&mut size, 6.0, 72.0),
-            "line-height" => number(&mut line, 1.0, 3.0),
-            _ if v.is_empty() => bad("expected key = value".into()),
+            _ if v.is_empty() => errs.push(format!("config line {n}: expected key = value")),
             _ => own.push((n, k, v)),
         }
     }
@@ -105,11 +94,10 @@ fn build(text: &str, dir: Option<&Path>, errs: &mut Vec<String>) -> Config {
         }
         let mut t = Theme::new(bg, fg);
         for (i, &(n, k, v)) in all.iter().enumerate() {
-            let known = set(&mut t, k, v);
             let place = if i < from_theme { format!("theme {name}") } else { "config".into() };
-            match known {
-                Some(true) => {}
-                Some(false) => errs.push(format!("{place} line {n}: unknown color {v}")),
+            match set(&mut t, k, v) {
+                Some(Ok(())) => {}
+                Some(Err(e)) => errs.push(format!("{place} line {n}: {e}")),
                 // themes for a terminal have settings we don't need
                 None if i < from_theme => {}
                 None => errs.push(format!("{place} line {n}: unknown setting {k}")),
@@ -120,14 +108,14 @@ fn build(text: &str, dir: Option<&Path>, errs: &mut Vec<String>) -> Config {
     let (light_name, dark_name) = (light.to_string(), dark.to_string());
     let dark = make(dark);
     let light = if auto { make(light) } else { dark.clone() };
-    Config { light, dark, light_name, dark_name, auto, font, size, line }
+    Config { light, dark, light_name, dark_name, auto }
 }
 
 /// The settings as they would be with another theme on the `light` or dark
 /// side. Without `auto` there is only one side.
 pub fn preview(dir: Option<&Path>, now: &Config, name: &str, light: bool) -> Config {
     let text = dir.and_then(|d| file::load(&d.join("config")).ok()).map_or(String::new(), |l| l.text);
-    let c = build(&with_theme(&text, name), dir, &mut vec![]);
+    let c = build(&with_line(&text, "theme", name), dir, &mut vec![]);
     let mut new = now.clone();
     if light || !now.auto {
         (new.light, new.light_name) = (c.light, name.to_string());
@@ -138,17 +126,31 @@ pub fn preview(dir: Option<&Path>, now: &Config, name: &str, light: bool) -> Con
     new
 }
 
-/// Write the themes of `c` into the config file, leaving the rest alone.
-pub fn keep_theme(c: &Config) -> std::io::Result<()> {
-    let path = ensure()?;
-    let old = file::load(&path)?;
-    let value = if c.auto { format!("light:{},dark:{}", c.light_name, c.dark_name) } else { c.dark_name.clone() };
-    file::save(&path, &with_theme(&old.text, &value), old.crlf).map(|_| ())
+/// The settings as they would be with another font.
+pub fn preview_font(now: &Config, name: &str) -> Config {
+    let mut new = now.clone();
+    (new.light.font, new.dark.font) = (name.to_string(), name.to_string());
+    new
 }
 
-fn with_theme(text: &str, value: &str) -> String {
-    let new = format!("theme = {value}");
-    let at = pairs(text).filter(|p| p.1 == "theme").last().map(|p| p.0 - 1);
+/// Write the themes of `c` into the config file, leaving the rest alone.
+pub fn keep_theme(c: &Config) -> std::io::Result<()> {
+    keep("theme", &if c.auto { format!("light:{},dark:{}", c.light_name, c.dark_name) } else { c.dark_name.clone() })
+}
+pub fn keep_font(name: &str) -> std::io::Result<()> {
+    keep("font", name)
+}
+fn keep(key: &str, value: &str) -> std::io::Result<()> {
+    let path = ensure()?;
+    let old = file::load(&path)?;
+    file::save(&path, &with_line(&old.text, key, value), old.crlf).map(|_| ())
+}
+
+/// Replace the line that sets `key`, or add one.
+fn with_line(text: &str, key: &str, value: &str) -> String {
+    let new = format!("{key} = {value}");
+    let same = |k: &str| k == key || (key == "font" && k == "font-family");
+    let at = pairs(text).filter(|p| same(p.1)).last().map(|p| p.0 - 1);
     let mut lines: Vec<&str> = text.lines().collect();
     match at {
         Some(i) => lines[i] = &new,
@@ -182,11 +184,25 @@ fn color(s: &str) -> Option<u32> {
     }
 }
 
-/// None: no such key. Some(false): bad value.
-fn set(t: &mut Theme, k: &str, v: &str) -> Option<bool> {
-    // Ghostty can point at the text's own colors; our defaults already fit
-    if v.starts_with("cell-") {
-        return Some(true);
+/// None: no such key.
+fn set(t: &mut Theme, k: &str, v: &str) -> Option<Result<(), String>> {
+    let number = |to: &mut f32, lo: f32, hi: f32| match v.parse::<f32>() {
+        Ok(x) if (lo..=hi).contains(&x) => {
+            *to = x;
+            Ok(())
+        }
+        _ => Err(format!("{k} must be {lo} to {hi}")),
+    };
+    match k {
+        "font" | "font-family" => {
+            t.font = v.to_string();
+            return Some(Ok(()));
+        }
+        "font-size" => return Some(number(&mut t.size, 6.0, 72.0)),
+        "line-height" => return Some(number(&mut t.line, 1.0, 3.0)),
+        // Ghostty can point at the text's own colors; our defaults already fit
+        _ if v.starts_with("cell-") => return Some(Ok(())),
+        _ => {}
     }
     let c = color(v);
     match k {
@@ -194,12 +210,12 @@ fn set(t: &mut Theme, k: &str, v: &str) -> Option<bool> {
         "cursor-color" => t.cursor = c.unwrap_or(t.cursor),
         "selection-background" => t.select = c.unwrap_or(t.select),
         "selection-foreground" => t.select_text = c.or(t.select_text),
-        _ => return element(t.of_mut(Element::named(k)?), v),
+        _ => return Some(element(t.of_mut(Element::named(k)?), v)),
     }
-    Some(c.is_some())
+    Some(c.map(|_| ()).ok_or_else(|| format!("unknown color {v}")))
 }
 
-fn element(st: &mut Style, v: &str) -> Option<bool> {
+fn element(st: &mut Style, v: &str) -> Result<(), String> {
     let mut new = *st;
     for word in v.split_whitespace() {
         match word {
@@ -207,14 +223,11 @@ fn element(st: &mut Style, v: &str) -> Option<bool> {
             "italic" => new.italic = true,
             "underline" => new.under = true,
             "plain" => (new.bold, new.italic, new.under) = (false, false, false),
-            _ => match color(word) {
-                Some(c) => new.fg = c,
-                None => return Some(false),
-            },
+            _ => new.fg = color(word).ok_or_else(|| format!("unknown color {v}"))?,
         }
     }
     *st = new;
-    Some(true)
+    Ok(())
 }
 
 fn find(name: &str, dir: Option<&Path>) -> Option<String> {

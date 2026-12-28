@@ -2,7 +2,7 @@
 use guion::config::{self, Config};
 use guion::editor::{sp, Editor, WIDTH};
 use guion::file::{self, Stamp};
-use guion::font::Fonts;
+use guion::font::{Fonts, Library};
 use guion::style::{is_dark, Theme as Colors};
 use guion::text::{Buffer, Pos};
 use guion::view::{Bar, View};
@@ -36,11 +36,12 @@ enum Prompt {
     Replace(PathBuf, Then), // overwrite an existing or changed file?
     Unsaved(Then),
     Find(String, Pos),
-    Theme(Box<Picker>),
+    Pick(Box<Picker>),
 }
 
-/// Choosing a theme: what was typed, and the settings to go back to.
+/// Choosing a theme or font: what was typed, and the settings to go back to.
 struct Picker {
+    font: bool,
     typed: String,
     all: Vec<String>,
     hits: Vec<usize>,
@@ -73,7 +74,10 @@ struct App {
     zoom: f32,
     config: Config,
     trouble: Option<String>,
+    look: Colors,
     fonts: Rc<Fonts>,
+    font: String, // what was asked for, found or not
+    library: Option<Library>,
     clip: Option<arboard::Clipboard>,
     recover_at: Option<Instant>,
     recovered_rev: u64,
@@ -91,6 +95,7 @@ fn main() {
     }
     let mut app = App::new();
     app.configure();
+    let trouble = app.msg.clone();
     match arg {
         Some(a) => {
             let p = file::resolve(&a.to_string_lossy(), &base(None));
@@ -102,8 +107,8 @@ fn main() {
         }
         None => app.new_script(),
     }
-    if let (true, Some(t)) = (app.msg.is_empty(), &app.trouble) {
-        app.msg = t.clone();
+    if app.msg.is_empty() {
+        app.msg = trouble;
     }
     let mut b = EventLoop::builder();
     #[cfg(target_os = "macos")]
@@ -150,9 +155,12 @@ impl App {
             drag: false,
             clicks: (0, Instant::now(), Pos::default()),
             zoom: 1.0,
+            look: config.dark.clone(),
+            font: config.dark.font.clone(),
             config,
             trouble: None,
             fonts,
+            library: None,
             clip: None,
             recover_at: None,
             recovered_rev: 0,
@@ -265,18 +273,10 @@ impl App {
 
     /// Read the settings again and apply what changed.
     fn configure(&mut self) {
-        if matches!(self.prompt, Some(Prompt::Theme(_))) {
+        if matches!(self.prompt, Some(Prompt::Pick(_))) {
             return;
         }
-        let (new, mut trouble) = config::load(config::dir().as_deref());
-        if new.font != self.config.font {
-            match Fonts::load(&new.font) {
-                Ok(f) => self.fonts = Rc::new(f),
-                Err(e) => trouble = trouble.or(Some(e)),
-            }
-        } else if trouble.is_none() && self.trouble.as_ref().is_some_and(|t| t.contains(&new.font)) {
-            trouble = self.trouble.clone(); // still the same bad font
-        }
+        let (new, trouble) = config::load(config::dir().as_deref());
         if new != self.config {
             self.config = new;
             self.dress();
@@ -289,13 +289,21 @@ impl App {
     fn light(&self) -> bool {
         self.config.auto && self.win.as_ref().and_then(|(w, _)| w.theme()) == Some(Theme::Light)
     }
-    fn pick_theme(&mut self) {
+    fn library(&mut self) -> &mut Library {
+        self.library.get_or_insert_default()
+    }
+    fn pick(&mut self, font: bool) {
         self.help = None;
-        let all = config::theme_names();
-        let now = if self.light() { &self.config.light_name } else { &self.config.dark_name };
-        let at = all.iter().position(|n| n == now).unwrap_or(0);
+        let all = if font { self.library().monospaced() } else { config::theme_names() };
+        let now = match (font, self.light()) {
+            (true, _) => &self.look.font,
+            (_, true) => &self.config.light_name,
+            _ => &self.config.dark_name,
+        };
+        let at = all.iter().position(|n| n.eq_ignore_ascii_case(now)).unwrap_or(0);
         let hits = (0..all.len()).collect();
-        self.prompt = Some(Prompt::Theme(Box::new(Picker { typed: String::new(), all, hits, at, before: self.config.clone() })));
+        let before = self.config.clone();
+        self.prompt = Some(Prompt::Pick(Box::new(Picker { font, typed: String::new(), all, hits, at, before })));
     }
     fn picker_key(&mut self, mut p: Box<Picker>, key: &Key, text: Option<&str>) {
         let n = p.hits.len();
@@ -304,8 +312,9 @@ impl App {
                 if n == 0 {
                     return;
                 }
-                if let Err(e) = config::keep_theme(&self.config) {
-                    self.msg = format!("theme not kept: {e}");
+                let kept = if p.font { config::keep_font(&p.all[p.hits[p.at]]) } else { config::keep_theme(&self.config) };
+                if let Err(e) = kept {
+                    self.msg = format!("not kept: {e}");
                 }
                 return;
             }
@@ -324,16 +333,20 @@ impl App {
             }
         }
         if let Some(&i) = p.hits.get(p.at) {
-            self.config = config::preview(config::dir().as_deref(), &self.config, &p.all[i], self.light());
+            self.config = if p.font {
+                config::preview_font(&self.config, &p.all[i])
+            } else {
+                config::preview(config::dir().as_deref(), &self.config, &p.all[i], self.light())
+            };
             self.dress();
         } else {
             self.config = p.before.clone();
             self.dress();
         }
-        self.prompt = Some(Prompt::Theme(p));
+        self.prompt = Some(Prompt::Pick(p));
     }
     fn cancel_prompt(&mut self) {
-        if let Some(Prompt::Theme(p)) = self.prompt.take() {
+        if let Some(Prompt::Pick(p)) = self.prompt.take() {
             self.config = p.before;
             self.dress();
         }
@@ -350,10 +363,18 @@ impl App {
         self.recolor();
     }
     fn recolor(&mut self) {
-        let colors = self.colors();
-        self.view.dress(self.fonts.clone(), colors.clone());
+        self.look = self.colors();
+        if self.look.font != self.font {
+            self.font = self.look.font.clone();
+            let name = self.font.clone();
+            self.fonts = Rc::new(self.library().load(&name).unwrap_or_else(|e| {
+                self.msg = e;
+                Fonts::built_in()
+            }));
+        }
+        self.view.dress(self.fonts.clone(), self.look.clone());
         if let Some((_, _, v)) = &mut self.help {
-            v.dress(self.fonts.clone(), colors);
+            v.dress(self.fonts.clone(), self.look.clone());
         }
         self.resized();
     }
@@ -370,7 +391,7 @@ impl App {
     // drawing
 
     fn px(&self, w: &Window) -> f32 {
-        self.config.size * self.zoom * w.scale_factor() as f32
+        self.look.size * self.zoom * w.scale_factor() as f32
     }
 
     fn draw(&mut self) {
@@ -394,12 +415,12 @@ impl App {
             }
             Some(Prompt::Replace(p, _)) => (format!("{} exists. overwrite? y/n ", name(p)), true),
             Some(Prompt::Unsaved(_)) => ("unsaved changes: s save, d discard, esc cancel ".into(), true),
-            Some(Prompt::Theme(p)) => (format!("theme: {}", p.typed), true),
+            Some(Prompt::Pick(p)) => (format!("{}: {}", if p.font { "font" } else { "theme" }, p.typed), true),
             None if self.msg.is_empty() => (file + star, false),
             None => (self.msg.clone(), false),
         };
         let right = match &self.prompt {
-            Some(Prompt::Theme(p)) => match p.hits.get(p.at) {
+            Some(Prompt::Pick(p)) => match p.hits.get(p.at) {
                 Some(&i) => format!("{}  {}/{}", p.all[i], p.at + 1, p.hits.len()),
                 None => "no match".into(),
             },
@@ -415,7 +436,7 @@ impl App {
         let Ok(mut out) = surface.buffer_mut() else { return };
         match &mut self.help {
             Some((_, buf, view)) => {
-                view.resize(pw, ph, px, self.config.line);
+                view.resize(pw, ph, px, self.look.line);
                 view.paint(&mut out, buf, false, "", &bar);
             }
             None => {
@@ -432,7 +453,7 @@ impl App {
     fn resized(&mut self) {
         let Some((win, _)) = &self.win else { return };
         let (win, size) = (win.clone(), win.inner_size());
-        self.view.resize(size.width as usize, size.height as usize, self.px(&win), self.config.line);
+        self.view.resize(size.width as usize, size.height as usize, self.px(&win), self.look.line);
         self.view.update(&self.ed.buf);
         self.view.follow(self.ed.buf.cur);
     }
@@ -520,7 +541,7 @@ impl App {
             return self.cancel_prompt();
         }
         let Some(mut p) = self.prompt.take() else { return };
-        if let Prompt::Theme(p) = p {
+        if let Prompt::Pick(p) = p {
             return self.picker_key(p, key, text);
         }
         let dir = base(self.path.as_deref());
@@ -537,7 +558,7 @@ impl App {
                 }
                 return;
             }
-            Prompt::Theme(_) => return, // handled above
+            Prompt::Pick(_) => return, // handled above
             Prompt::Replace(path, then) => {
                 match text.map(str::to_lowercase).as_deref() {
                     Some("y") => self.write(path.clone(), then.clone()),
@@ -608,7 +629,7 @@ impl App {
             }
             "s" => self.save(Then::Stay),
             "o" => self.prompt = Some(Prompt::Open(String::new())),
-            "t" => self.pick_theme(),
+            "t" => self.pick(shift),
             "n" => self.leave(Then::New),
             "q" | "w" => self.leave(Then::Quit),
             "f" => {
@@ -789,8 +810,8 @@ impl ApplicationHandler for App {
         if self.win.is_some() {
             return;
         }
-        let px = self.config.size;
-        let cell = (self.fonts.width(px) as f64, (px * self.config.line) as f64);
+        let px = self.look.size;
+        let cell = (self.fonts.width(px) as f64, (px * self.look.line) as f64);
         let size = LogicalSize::new(cell.0 * (WIDTH + 14) as f64, cell.1 * 34.0);
         let attrs = Window::default_attributes()
             .with_title("guion")
@@ -1062,7 +1083,7 @@ mod tests {
         assert_eq!((a.config.dark.bg, a.msg.as_str()), (0xf6f3ea, "no font called Nope Mono"));
         a.msg.clear();
         a.configure(); // reported once
-        assert!(a.msg.is_empty() && a.trouble.is_some());
+        assert!(a.msg.is_empty());
         fs::write(&config, "theme = amber\n").unwrap();
         a.configure();
         assert!(a.trouble.is_none() && a.config.dark.bg == 0x14100a);
@@ -1093,6 +1114,31 @@ mod tests {
         a.named(Enter);
         assert_eq!(fs::read_to_string(&config).unwrap(), "theme = light:paper,dark:amber\n");
         assert!(a.body() == "X");
+
+        // themes can bring a font; the config wins over it; the font switcher
+        fs::write(d.join(".config/guion/themes/typed"), "background = #000\nfont = Nope\nfont-size = 20\n").unwrap();
+        fs::write(&config, "theme = typed\n").unwrap();
+        a.configure();
+        assert_eq!((a.look.size, a.msg.as_str()), (20.0, "no font called Nope"));
+        fs::write(&config, "font-size = 18\ntheme = typed\nfont = IBM Plex Mono\n").unwrap();
+        a.configure();
+        assert_eq!((a.look.size, a.font.as_str()), (18.0, "IBM Plex Mono"));
+        a.cmd("t", true);
+        assert!(matches!(&a.prompt, Some(Prompt::Pick(p)) if p.font && p.all[0] == "IBM Plex Mono"));
+        if cfg!(target_os = "macos") {
+            a.text("menlo");
+            assert_eq!(a.font, "Menlo");
+            a.named(Escape);
+            assert_eq!(a.font, "IBM Plex Mono");
+            a.cmd("t", true);
+            a.text("menlo");
+            a.named(Enter);
+            assert_eq!(fs::read_to_string(&config).unwrap(), "font-size = 18\ntheme = typed\nfont = Menlo\n");
+            a.configure();
+            assert_eq!(a.font, "Menlo");
+        } else {
+            a.named(Escape);
+        }
 
         a.cmd("a", false);
         a.named(Backspace);

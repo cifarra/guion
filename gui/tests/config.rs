@@ -1,5 +1,5 @@
 use guion::config::*;
-use guion::font::Fonts;
+use guion::font::Library;
 use guion::style::{plain, Element, Style};
 use std::fs;
 
@@ -25,7 +25,7 @@ fn settings_and_themes() {
     fs::write(d.join("themes/My Theme"), "palette = 0=#000000\r\nbackground = 282828\r\nforeground = \"#ebdbb2\"\r\ncursor-color = cell-foreground\r\nselection-background = #665c54\r\n").unwrap();
     let (c, e) = load_with("theme = My Theme\nnote = #f00 underline\nscene = plain\nfont-size=20");
     assert_eq!(e, None);
-    assert_eq!((c.dark.bg, c.dark.select, c.size), (0x282828, 0x665c54, 20.0));
+    assert_eq!((c.dark.bg, c.dark.select, c.dark.size), (0x282828, 0x665c54, 20.0));
     assert_eq!(c.dark.of(Element::Note), Style { fg: 0xff0000, bold: false, italic: true, under: true });
     assert!(!c.dark.of(Element::Scene).bold);
 
@@ -62,11 +62,21 @@ fn settings_and_themes() {
 
 #[test]
 fn fonts() {
-    assert!(Fonts::load("ibm plex mono").is_ok());
-    assert_eq!(Fonts::load("No Such Font 123").err().unwrap(), "no font called No Such Font 123");
+    let mut lib = Library::default();
+    assert!(lib.load("ibm plex mono").is_ok());
+    assert_eq!(lib.load("No Such Font 123").err().unwrap(), "no font called No Such Font 123");
+    let t = std::time::Instant::now();
+    let names = lib.monospaced();
+    println!("{} monospaced fonts in {:?}: {names:?}", names.len(), t.elapsed());
+    for n in &names {
+        if let Err(e) = lib.load(n) {
+            println!("listed but refused: {e}");
+        }
+    }
     if cfg!(target_os = "macos") {
-        assert_eq!(Fonts::load("Helvetica").err().unwrap(), "Helvetica is not monospaced");
-        let menlo = Fonts::load("Menlo").unwrap();
+        assert!(names.iter().any(|n| n == "Menlo") && !names.iter().any(|n| n == "Helvetica"));
+        assert_eq!(lib.load("Helvetica").err().unwrap(), "Helvetica is not monospaced");
+        let menlo = lib.load("Menlo").unwrap();
         assert!((menlo.width(100.0) - 60.2).abs() < 0.5);
         for (c, face) in [('é', 0), ('G', 1), ('g', 2)] {
             assert!(menlo.draw(c, face, 30.0).ink.iter().any(|&a| a > 200));

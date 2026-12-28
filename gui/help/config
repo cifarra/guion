@@ -6,10 +6,11 @@
 # To follow the system: theme = light:paper,dark:mono
 theme = mono
 
-# any monospaced font on this computer
-font = IBM Plex Mono
-font-size = 16
-line-height = 1.5
+# Any monospaced font on this computer. Shift-Cmd-T tries them out. Theme files
+# can set these three too; what is set here wins.
+# font = IBM Plex Mono
+# font-size = 16
+# line-height = 1.5
 
 # Any color of the theme can be changed here too, or in a theme file:
 # background, foreground, cursor-color, selection-background,

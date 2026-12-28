@@ -1,7 +1,7 @@
 //! Paints without a window. GUION_SHOTS=dir also writes the pictures there.
 use guion::config;
 use guion::editor::Editor;
-use guion::font::Fonts;
+use guion::font::{Fonts, Library};
 use guion::text::pos;
 use guion::view::{wrap, Bar, View};
 use std::io::Write;
@@ -116,11 +116,11 @@ fn themes_and_fonts() {
     let e = Editor::new(SCRIPT);
     let d = std::env::temp_dir().join(format!("guion-looks-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
-    for (theme, font) in [("mono", ""), ("paper", ""), ("amber", "Menlo"), ("green", "Monaspace Argon")] {
+    for (theme, font) in [("mono", "IBM Plex Mono"), ("paper", "IBM Plex Mono"), ("amber", "Menlo"), ("green", "Monaspace Argon")] {
         std::fs::write(d.join("config"), format!("theme = {theme}\n")).unwrap();
         let (c, err) = config::load(Some(&d));
         assert_eq!(err, None);
-        let fonts = Fonts::load(font).unwrap_or_else(|_| Fonts::built_in()); // may not be installed
+        let fonts = Library::default().load(font).unwrap_or_else(|_| Fonts::built_in()); // may not be installed
         let mut v = View::new(Rc::new(fonts), c.dark);
         v.resize(1300, 900, 28.0, 1.5);
         shot(theme, &mut v, &e, 1300, 900, &Bar { left: "kettle.fountain", right: "1/1", prompt: false });

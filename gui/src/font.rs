@@ -47,6 +47,11 @@ impl Face {
         let m = f.glyph_metrics(&[]);
         m.advance_width(f.charmap().map(c)) / m.units_per_em().max(1) as f32
     }
+    /// Has letters, and all of them this wide.
+    fn is_even(&self, width: f32) -> bool {
+        let map = self.font().charmap();
+        width > 0.0 && "iMW.0a".chars().all(|c| map.map(c) != 0 && (self.advance(c) - width).abs() < 0.005)
+    }
 }
 
 #[derive(Default)]
@@ -69,41 +74,6 @@ impl Fonts {
         Fonts { faces: plex(), spare: None, scale: RefCell::new(ScaleContext::new()) }
     }
 
-    pub fn load(name: &str) -> Result<Fonts, String> {
-        if name.is_empty() || name.eq_ignore_ascii_case(BUILT_IN) {
-            return Ok(Fonts::built_in());
-        }
-        let mut all = Collection::new(CollectionOptions { shared: false, system_fonts: true });
-        if all.family_id(name).is_none() {
-            return Err(format!("no font called {name}"));
-        }
-        let mut cache = SourceCache::default();
-        let mut face = |style, weight| {
-            let mut q = all.query(&mut cache);
-            q.set_families([QueryFamily::Named(name)]);
-            q.set_attributes(Attributes { width: FontWidth::NORMAL, style, weight });
-            let mut found = None;
-            q.matches_with(|f| {
-                let vars = f.synthesis.variation_settings().iter();
-                let vars = vars.map(|&(t, v)| (u32::from_be_bytes(t.into_bytes()), v)).collect();
-                found = Face::new(Data::Shared(f.blob.clone()), f.index as usize, vars);
-                if found.is_some() { QueryStatus::Stop } else { QueryStatus::Continue }
-            });
-            found.ok_or_else(|| format!("cannot read the font {name}"))
-        };
-        let faces = [
-            face(FontStyle::Normal, FontWeight::NORMAL)?,
-            face(FontStyle::Normal, FontWeight::BOLD)?,
-            face(FontStyle::Italic, FontWeight::NORMAL)?,
-        ];
-        let width = faces[0].advance('0');
-        let even = |f: &Face| "iMW.0a".chars().all(|c| (f.advance(c) - width).abs() < 0.005);
-        if width <= 0.0 || !faces.iter().all(even) {
-            return Err(format!("{name} is not monospaced"));
-        }
-        Ok(Fonts { faces, spare: Some(plex()), scale: RefCell::new(ScaleContext::new()) })
-    }
-
     pub fn width(&self, px: f32) -> f32 {
         self.faces[0].advance('0') * px
     }
@@ -123,6 +93,70 @@ impl Fonts {
         };
         let p = i.placement;
         Glyph { w: p.width as usize, h: p.height as usize, x: p.left, y: -p.top, ink: i.data }
+    }
+}
+
+/// The fonts installed on this computer.
+pub struct Library {
+    all: Collection,
+    cache: SourceCache,
+}
+
+impl Default for Library {
+    fn default() -> Self {
+        let options = CollectionOptions { shared: false, system_fonts: true };
+        Library { all: Collection::new(options), cache: SourceCache::default() }
+    }
+}
+
+impl Library {
+    fn face(&mut self, name: &str, style: FontStyle, weight: FontWeight) -> Option<Face> {
+        let mut q = self.all.query(&mut self.cache);
+        q.set_families([QueryFamily::Named(name)]);
+        q.set_attributes(Attributes { width: FontWidth::NORMAL, style, weight });
+        let mut found = None;
+        q.matches_with(|f| {
+            let vars = f.synthesis.variation_settings().iter();
+            let vars = vars.map(|&(t, v)| (u32::from_be_bytes(t.into_bytes()), v)).collect();
+            found = Face::new(Data::Shared(f.blob.clone()), f.index as usize, vars);
+            if found.is_some() { QueryStatus::Stop } else { QueryStatus::Continue }
+        });
+        found
+    }
+
+    pub fn load(&mut self, name: &str) -> Result<Fonts, String> {
+        if name.eq_ignore_ascii_case(BUILT_IN) {
+            return Ok(Fonts::built_in());
+        }
+        if self.all.family_id(name).is_none() {
+            return Err(format!("no font called {name}"));
+        }
+        let faces = [
+            self.face(name, FontStyle::Normal, FontWeight::NORMAL),
+            self.face(name, FontStyle::Normal, FontWeight::BOLD),
+            self.face(name, FontStyle::Italic, FontWeight::NORMAL),
+        ];
+        let [Some(a), Some(b), Some(c)] = faces else {
+            return Err(format!("cannot read the font {name}"));
+        };
+        let width = a.advance('0');
+        if ![&a, &b, &c].iter().all(|f| f.is_even(width)) {
+            return Err(format!("{name} is not monospaced"));
+        }
+        Ok(Fonts { faces: [a, b, c], spare: Some(plex()), scale: RefCell::new(ScaleContext::new()) })
+    }
+
+    /// Fonts that would work, built-in first.
+    pub fn monospaced(&mut self) -> Vec<String> {
+        let mut names: Vec<String> = self.all.family_names().map(String::from).collect();
+        names.retain(|n| {
+            !n.starts_with('.') && n != BUILT_IN && self.face(n, FontStyle::Normal, FontWeight::NORMAL)
+                .is_some_and(|f| f.is_even(f.advance('0')))
+        });
+        names.sort_by_key(|n| n.to_lowercase());
+        names.insert(0, BUILT_IN.into());
+        self.cache.prune(0, false);
+        names
     }
 }
 
