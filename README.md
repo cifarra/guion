@@ -47,7 +47,8 @@ On a Mac, `gui/mac/bundle.sh` builds Guion.app and installs it in
 
 `F1` shows the keys (`Ctrl` instead of `Cmd` on Linux). `Cmd-T` switches
 themes and `Shift-Cmd-T` fonts, with a live preview. `Cmd-P` is the outline:
-type to filter the sections and scenes, Enter to go there. `Cmd-,` opens the settings,
+type to filter the sections and scenes, Enter to go there. `Cmd-,` opens the settings
+(on a Mac everything is in the menu bar too),
 `~/.config/guion/config`:
 
     theme = light:paper,dark:mono

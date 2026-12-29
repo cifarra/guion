@@ -51,5 +51,6 @@
                       Tab: color or monochrome
     Shift-MOD-T       try fonts
     MOD-,             settings: theme, colors, font
+                      (also in the Guion menu on a Mac)
     F1                this page
     F2                Fountain or Markdown markup

@@ -1,4 +1,7 @@
 #![forbid(unsafe_code)]
+#[cfg(target_os = "macos")]
+mod menu;
+
 use guion::config::{self, Config};
 use guion::editor::{sp, Editor, WIDTH};
 use guion::file::{self, Stamp};
@@ -101,6 +104,8 @@ enum Sheet {
 }
 
 struct App {
+    #[cfg(target_os = "macos")]
+    menu: Option<muda::Menu>,
     win: Option<(Rc<Window>, Surface)>,
     ed: Editor,
     view: View,
@@ -155,14 +160,18 @@ fn main() {
     if app.msg.is_empty() {
         app.msg = trouble;
     }
-    let mut b = EventLoop::builder();
+    let mut b = EventLoop::<()>::with_user_event();
     #[cfg(target_os = "macos")]
     {
         // the stock menu's Quit would skip the unsaved-changes question
         use winit::platform::macos::EventLoopBuilderExtMacOS;
         b.with_default_menu(false);
     }
-    let run = b.build().and_then(|l| l.run_app(&mut app));
+    let run = b.build().and_then(|l| {
+        #[cfg(target_os = "macos")]
+        menu::wake(l.create_proxy());
+        l.run_app(&mut app)
+    });
     if let Err(e) = run {
         app.write_recovery();
         eprintln!("guion: {e}");
@@ -184,6 +193,8 @@ impl App {
         let (config, _) = config::load(None);
         let fonts = Rc::new(Fonts::built_in());
         App {
+            #[cfg(target_os = "macos")]
+            menu: None,
             win: None,
             ed: Editor::new(""),
             view: View::new(fonts.clone(), config.dark.clone()),
@@ -913,6 +924,36 @@ impl App {
         }
     }
 
+    /// Do what a menu item says by pressing its keys: a letter with Cmd, a
+    /// capital with Shift-Cmd, or the name of another key.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn chosen(&mut self, id: &str) {
+        let main = if MAC { ModifiersState::SUPER } else { ModifiersState::CONTROL };
+        let (mods, key) = match id {
+            "F1" => (ModifiersState::empty(), Key::Named(NamedKey::F1)),
+            "F2" => (ModifiersState::empty(), Key::Named(NamedKey::F2)),
+            "Up" => (ModifiersState::ALT, Key::Named(NamedKey::ArrowUp)),
+            "Down" => (ModifiersState::ALT, Key::Named(NamedKey::ArrowDown)),
+            c => {
+                let shift = c.chars().any(char::is_uppercase);
+                let mods = if shift { main | ModifiersState::SHIFT } else { main };
+                (mods, Key::Character(c.to_lowercase().into()))
+            }
+        };
+        let held = std::mem::replace(&mut self.mods, mods);
+        self.key(&key, None);
+        self.mods = held;
+    }
+
+    /// Keys typed after a menu shortcut can arrive before its wake-up call, so
+    /// every event looks here first.
+    fn menu_first(&mut self) {
+        #[cfg(target_os = "macos")]
+        for id in menu::take() {
+            self.chosen(&id);
+        }
+    }
+
     fn press(&mut self) {
         if self.help.is_some() || matches!(self.prompt, Some(Prompt::Unsaved(_) | Prompt::Replace(..))) {
             return;
@@ -951,10 +992,35 @@ fn name(p: &Path) -> String {
     p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned()
 }
 
+impl App {
+    /// After any event: quit, plan the next crash backup, draw.
+    fn settle(&mut self, el: &ActiveEventLoop, redraw: bool) {
+        if self.quit {
+            return el.exit();
+        }
+        if self.ed.buf.rev != self.recovered_rev && self.recover_at.is_none() {
+            self.recover_at = Some(Instant::now() + RECOVER);
+        }
+        if let (true, Some((w, _))) = (redraw, &self.win) {
+            w.request_redraw();
+        }
+    }
+}
+
 impl ApplicationHandler for App {
+    fn user_event(&mut self, el: &ActiveEventLoop, _: ()) {
+        self.menu_first();
+        self.settle(el, true);
+    }
+
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.win.is_some() {
             return;
+        }
+        #[cfg(target_os = "macos")]
+        match menu::show() {
+            Ok(m) => self.menu = Some(m),
+            Err(e) => eprintln!("guion: no menu: {e}"),
         }
         let px = self.look.size;
         let cell = (self.fonts.width(px) as f64, (px * self.look.line) as f64);
@@ -1000,6 +1066,7 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, ev: WindowEvent) {
+        self.menu_first();
         let mut redraw = true;
         match ev {
             WindowEvent::RedrawRequested => {
@@ -1060,15 +1127,7 @@ impl ApplicationHandler for App {
             },
             _ => redraw = false,
         }
-        if self.quit {
-            return el.exit();
-        }
-        if self.ed.buf.rev != self.recovered_rev && self.recover_at.is_none() {
-            self.recover_at = Some(Instant::now() + RECOVER);
-        }
-        if let (true, Some((w, _))) = (redraw, &self.win) {
-            w.request_redraw();
-        }
+        self.settle(el, redraw);
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
@@ -1261,6 +1320,19 @@ mod tests {
         a.named(Enter);
         assert_eq!(fs::read_to_string(&config).unwrap(), "theme = light:paper,dark:amber\n");
         assert!(a.body() == "X");
+
+        // menu items press the keys
+        a.chosen("a");
+        assert_eq!(a.ed.buf.selection().map(|s| s.0), Some(Pos::default()));
+        a.chosen("F1");
+        assert!(a.help.is_some() && a.mods.is_empty());
+        a.chosen("F1");
+        a.chosen("T");
+        assert!(matches!(&a.prompt, Some(Prompt::Pick(p)) if p.font));
+        a.named(Escape);
+        a.chosen("w");
+        assert!(!a.quit && matches!(a.prompt, Some(Prompt::Unsaved(_))));
+        a.named(Escape);
 
         // Tab in the switcher turns color on and off
         fs::write(&config, "theme = night\n").unwrap();
