@@ -4,7 +4,7 @@ use guion::editor::{sp, Editor, WIDTH};
 use guion::file::{self, Stamp};
 use guion::font::{Fonts, Library};
 use guion::style::{is_dark, Theme as Colors};
-use guion::text::{Buffer, Pos};
+use guion::text::{pos, Buffer, Pos, Syntax};
 use guion::view::{Bar, View};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -37,6 +37,7 @@ enum Prompt {
     Unsaved(Then),
     Find(String, Pos),
     Pick(Box<Picker>),
+    Jump(Box<Outline>),
 }
 
 /// Choosing a theme or font: what was typed, and the settings to go back to.
@@ -49,10 +50,53 @@ struct Picker {
     before: Config,
 }
 
+/// The headings, filtered by what was typed, with one marked.
+struct Outline {
+    typed: String,
+    all: Vec<(usize, usize, String)>, // line, depth, text
+    hits: Vec<usize>,
+    at: usize,
+    list: Buffer,
+    view: View,
+}
+
+impl Outline {
+    /// Show the headings that match, and mark the closest to `want`.
+    fn filter(&mut self, want: usize) {
+        let typed = self.typed.to_lowercase();
+        self.hits = (0..self.all.len()).filter(|&i| self.all[i].2.to_lowercase().contains(&typed)).collect();
+        self.at = self.hits.iter().rposition(|&i| i <= want).unwrap_or(0);
+        let row = |&i: &usize| {
+            let (_, depth, text) = &self.all[i];
+            let line = sp(2 * (*depth).min(8)) + text;
+            let cut: String = line.chars().take(WIDTH - 1).collect();
+            let more = if cut.len() < line.len() { "…" } else { "" };
+            format!("{:WIDTH$}", cut + more)
+        };
+        self.list = Buffer::new(&self.hits.iter().map(row).collect::<Vec<_>>().join("\n"));
+        self.list.syntax = Syntax::Outline;
+        self.view.reset();
+        self.mark(self.at);
+    }
+    fn mark(&mut self, at: usize) {
+        self.at = at;
+        if !self.hits.is_empty() {
+            self.list.anchor = Some(pos(0, at));
+            self.list.cur = pos(WIDTH, at);
+        }
+        self.view.update(&self.list);
+        self.view.follow(pos(0, at));
+    }
+    /// The line in the script that the marked heading is on.
+    fn line(&self) -> Option<usize> {
+        self.hits.get(self.at).map(|&i| self.all[i].0)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Sheet {
     Keys,
-    Fountain,
+    Markup, // Fountain or Markdown
 }
 
 struct App {
@@ -172,6 +216,7 @@ impl App {
 
     fn set(&mut self, text: &str, path: Option<PathBuf>, crlf: bool, stamp: Stamp) {
         self.ed = Editor::new(text);
+        self.ed.buf.syntax = path.as_deref().map(file::syntax).unwrap_or_default();
         (self.path, self.crlf, self.stamp) = (path, crlf, stamp);
         self.view.reset();
         self.recover_at = None;
@@ -215,6 +260,7 @@ impl App {
             Ok(stamp) => {
                 self.drop_recovery();
                 self.stamp = stamp;
+                self.ed.buf.syntax = file::syntax(&p);
                 self.path = Some(p);
                 self.ed.buf.mark_saved();
                 self.msg = "saved".into();
@@ -345,6 +391,55 @@ impl App {
         }
         self.prompt = Some(Prompt::Pick(p));
     }
+    fn outline(&mut self) {
+        self.help = None;
+        let all = self.ed.outline();
+        let Some(here) = all.iter().rposition(|h| h.0 <= self.ed.buf.cur.y).or((!all.is_empty()).then_some(0)) else {
+            let md = self.ed.buf.syntax == Syntax::Markdown;
+            self.msg = if md { "no headings yet" } else { "no scenes or sections yet" }.into();
+            return;
+        };
+        let (list, view) = (Buffer::new(""), self.view.like());
+        let mut o = Outline { typed: String::new(), all, hits: vec![], at: 0, list, view };
+        o.filter(here);
+        self.prompt = Some(Prompt::Jump(Box::new(o)));
+    }
+    fn outline_key(&mut self, mut o: Box<Outline>, key: &Key, text: Option<&str>) {
+        let (n, page) = (o.hits.len(), o.view.page_rows());
+        match key {
+            Key::Named(NamedKey::Enter) => {
+                if let Some(y) = o.line() {
+                    return self.jump(y);
+                }
+            }
+            Key::Named(NamedKey::ArrowDown) if n > 0 => o.mark((o.at + 1) % n),
+            Key::Named(NamedKey::ArrowUp) if n > 0 => o.mark((o.at + n - 1) % n),
+            Key::Named(NamedKey::PageDown) if n > 0 => o.mark((o.at + page).min(n - 1)),
+            Key::Named(NamedKey::PageUp) if n > 0 => o.mark(o.at.saturating_sub(page)),
+            _ => {
+                let was = o.typed.clone();
+                if *key == Key::Named(NamedKey::Backspace) {
+                    o.typed.pop();
+                } else if let Some(t) = text {
+                    o.typed.extend(t.chars().filter(|c| !c.is_control()));
+                }
+                if o.typed != was {
+                    let want = o.hits.get(o.at).copied().unwrap_or(0);
+                    o.filter(want);
+                }
+            }
+        }
+        self.prompt = Some(Prompt::Jump(o));
+    }
+    /// Go to a heading and show what follows it.
+    fn jump(&mut self, y: usize) {
+        self.prompt = None;
+        self.go(pos(0, y), false);
+        self.view.forget_column();
+        self.view.scroll = f32::MAX;
+        self.view.update(&self.ed.buf);
+        self.view.follow(self.ed.buf.cur);
+    }
     fn cancel_prompt(&mut self) {
         if let Some(Prompt::Pick(p)) = self.prompt.take() {
             self.config = p.before;
@@ -375,6 +470,9 @@ impl App {
         self.view.dress(self.fonts.clone(), self.look.clone());
         if let Some((_, _, v)) = &mut self.help {
             v.dress(self.fonts.clone(), self.look.clone());
+        }
+        if let Some(Prompt::Jump(o)) = &mut self.prompt {
+            o.view.dress(self.fonts.clone(), self.look.clone());
         }
         self.resized();
     }
@@ -416,6 +514,7 @@ impl App {
             Some(Prompt::Replace(p, _)) => (format!("{} exists. overwrite? y/n ", name(p)), true),
             Some(Prompt::Unsaved(_)) => ("unsaved changes: s save, d discard, esc cancel ".into(), true),
             Some(Prompt::Pick(p)) => (format!("{}: {}", if p.font { "font" } else { "theme" }, p.typed), true),
+            Some(Prompt::Jump(o)) => (format!("go to: {}", o.typed), true),
             None if self.msg.is_empty() => (file + star, false),
             None => (self.msg.clone(), false),
         };
@@ -424,6 +523,8 @@ impl App {
                 Some(&i) => format!("{}  {}/{}", p.all[i], p.at + 1, p.hits.len()),
                 None => "no match".into(),
             },
+            Some(Prompt::Jump(o)) if o.hits.is_empty() => "no match".into(),
+            Some(Prompt::Jump(o)) => format!("{}/{}", o.at + 1, o.hits.len()),
             Some(_) => String::new(),
             None => format!("F1 help   {page}/{pages}"),
         };
@@ -434,12 +535,16 @@ impl App {
             return;
         }
         let Ok(mut out) = surface.buffer_mut() else { return };
-        match &mut self.help {
-            Some((_, buf, view)) => {
+        match (&mut self.help, &mut self.prompt) {
+            (Some((_, buf, view)), _) => {
                 view.resize(pw, ph, px, self.look.line);
                 view.paint(&mut out, buf, false, "", &bar);
             }
-            None => {
+            (_, Some(Prompt::Jump(o))) => {
+                o.view.resize(pw, ph, px, self.look.line);
+                o.view.paint(&mut out, &o.list, false, "", &bar);
+            }
+            _ => {
                 self.view.paint(&mut out, &self.ed.buf, !prompt, &self.preedit, &bar);
                 let (x, y) = self.view.caret(self.ed.buf.cur);
                 let (cw, ch) = (self.view.cw as u32, self.view.ch as u32);
@@ -465,15 +570,21 @@ impl App {
             self.help = None;
             return;
         }
+        let md = sheet == Sheet::Markup && self.ed.buf.syntax == Syntax::Markdown;
         let text = match sheet {
+            Sheet::Markup if md => include_str!("../help/markdown.md").into(),
             Sheet::Keys => include_str!("../help/keys.md").replace("MOD", if MAC { "Cmd" } else { "Ctrl" }),
-            Sheet::Fountain => {
+            Sheet::Markup => {
                 let t = include_str!("../../micro/help/fountain.md");
                 let body = t.split_once('\n').map_or(t, |(_, b)| b);
                 format!("# Fountain{}(F2 or Esc closes, F1 keys)\n{body}", sp(14))
             }
         };
-        self.help = Some((sheet, Buffer::new(&text), self.view.like()));
+        let mut text = Buffer::new(&text);
+        if md {
+            text.syntax = Syntax::Markdown;
+        }
+        self.help = Some((sheet, text, self.view.like()));
     }
 
     fn copy(&mut self) -> bool {
@@ -544,6 +655,9 @@ impl App {
         if let Prompt::Pick(p) = p {
             return self.picker_key(p, key, text);
         }
+        if let Prompt::Jump(o) = p {
+            return self.outline_key(o, key, text);
+        }
         let dir = base(self.path.as_deref());
         match &mut p {
             Prompt::Unsaved(then) => {
@@ -558,7 +672,7 @@ impl App {
                 }
                 return;
             }
-            Prompt::Pick(_) => return, // handled above
+            Prompt::Pick(_) | Prompt::Jump(_) => return, // handled above
             Prompt::Replace(path, then) => {
                 match text.map(str::to_lowercase).as_deref() {
                     Some("y") => self.write(path.clone(), then.clone()),
@@ -617,6 +731,7 @@ impl App {
             "0" => return self.zoom_by(0.0),
             "v" => return self.paste(),
             "," => return self.settings(),
+            "p" if matches!(self.prompt, Some(Prompt::Jump(_))) => return self.cancel_prompt(),
             "g" => return self.find_next(shift),
             _ => {}
         }
@@ -630,6 +745,7 @@ impl App {
             "s" => self.save(Then::Stay),
             "o" => self.prompt = Some(Prompt::Open(String::new())),
             "t" => self.pick(shift),
+            "p" => self.outline(),
             "n" => self.leave(Then::New),
             "q" | "w" => self.leave(Then::Quit),
             "f" => {
@@ -651,6 +767,7 @@ impl App {
                 self.ed.buf.anchor = Some(Pos::default());
                 self.ed.buf.cur = self.ed.buf.end();
             }
+            "r" | "l" if self.ed.buf.syntax == Syntax::Markdown => self.msg = "only for scripts".into(),
             "r" => self.ed.reflow(),
             "l" => self.ed.format(),
             _ => {}
@@ -682,7 +799,7 @@ impl App {
 
         match key {
             Key::Named(NamedKey::F1) => return self.toggle_help(Sheet::Keys),
-            Key::Named(NamedKey::F2) => return self.toggle_help(Sheet::Fountain),
+            Key::Named(NamedKey::F2) => return self.toggle_help(Sheet::Markup),
             Key::Named(NamedKey::F3) => {
                 self.find_next(shift);
                 return self.view.follow(self.ed.buf.cur);
@@ -761,6 +878,7 @@ impl App {
         match key {
             Key::Named(NamedKey::Enter) if shift || alt => self.ed.soft_break(),
             Key::Named(NamedKey::Enter) => self.ed.enter(),
+            Key::Named(NamedKey::Tab) if shift => self.ed.back_tab(),
             Key::Named(NamedKey::Tab) => self.ed.tab(),
             Key::Named(NamedKey::Backspace) => self.ed.backspace(word),
             Key::Named(NamedKey::Delete) => self.ed.delete(word),
@@ -780,6 +898,17 @@ impl App {
 
     fn press(&mut self) {
         if self.help.is_some() || matches!(self.prompt, Some(Prompt::Unsaved(_) | Prompt::Replace(..))) {
+            return;
+        }
+        if let Some(Prompt::Jump(o)) = &mut self.prompt {
+            let row = o.view.hit(self.mouse.x, self.mouse.y).y;
+            let top = o.view.caret(pos(0, row)).1 as f64;
+            if row < o.hits.len() && (top..top + o.view.ch as f64).contains(&self.mouse.y) {
+                o.mark(row);
+                if let Some(y) = o.line() {
+                    self.jump(y);
+                }
+            }
             return;
         }
         self.cancel_prompt();
@@ -888,9 +1017,10 @@ impl ApplicationHandler for App {
                 self.leave(Then::Open(p));
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let (view, buf) = match &mut self.help {
-                    Some((_, b, v)) => (v, &*b),
-                    None => (&mut self.view, &self.ed.buf),
+                let (view, buf) = match (&mut self.help, &mut self.prompt) {
+                    (Some((_, b, v)), _) => (v, &*b),
+                    (_, Some(Prompt::Jump(o))) => (&mut o.view, &o.list),
+                    _ => (&mut self.view, &self.ed.buf),
                 };
                 view.scroll -= match delta {
                     MouseScrollDelta::LineDelta(_, y) => y * 3.0 * view.ch as f32,
@@ -1060,7 +1190,7 @@ mod tests {
         a.named(F1);
         a.text("zzz");
         a.named(F2);
-        assert!(a.help.as_ref().is_some_and(|h| h.0 == Sheet::Fountain));
+        assert!(a.help.as_ref().is_some_and(|h| h.0 == Sheet::Markup));
         a.named(Escape);
         assert!(a.help.is_none() && a.body() == "two");
 
@@ -1140,6 +1270,51 @@ mod tests {
             a.named(Escape);
         }
 
+        // the outline: filter, jump, back out
+        a.view.resize(900, 700, 16.0, 1.5);
+        a.cmd("a", false);
+        a.ed.paste(&format!("# One\n\nINT. A - DAY\n{}# Two\n\nINT. B - DAY\n", "\n".repeat(80)));
+        a.cmd("p", false);
+        assert!(matches!(&a.prompt, Some(Prompt::Jump(o)) if o.at == 3 && o.hits.len() == 4));
+        a.text("int");
+        a.named(ArrowUp);
+        a.named(Enter);
+        assert!(a.prompt.is_none() && a.ed.buf.cur == pos(0, 2));
+        a.cmd("p", false);
+        a.text("zzz");
+        a.named(Enter); // nothing to go to
+        assert!(matches!(&a.prompt, Some(Prompt::Jump(o)) if o.hits.is_empty()));
+        for _ in 0..3 {
+            a.named(Backspace);
+        }
+        a.text("two");
+        a.named(Escape);
+        assert!(a.prompt.is_none() && a.ed.buf.cur == pos(0, 2));
+        a.cmd("p", false);
+        let y = if let Some(Prompt::Jump(o)) = &a.prompt { o.view.caret(pos(0, 2)).1 } else { panic!() };
+        a.mouse = PhysicalPosition::new(300.0, y as f64 + 3.0);
+        a.press();
+        assert!(a.prompt.is_none() && a.ed.buf.line(a.ed.buf.cur.y) == "# Two");
+
+        // the file name decides the mode, also when saving under a new one
+        a.cmd("s", true);
+        a.text("~/notes.md");
+        a.named(Enter);
+        a.cmd("a", false);
+        a.text("- int. x");
+        a.named(Enter);
+        a.text("y");
+        assert_eq!(a.body(), "- int. x\n- y");
+        a.cmd("l", false);
+        assert!(a.msg == "only for scripts" && a.body() == "- int. x\n- y");
+        a.cmd("p", false);
+        assert!(a.prompt.is_none() && a.msg == "no headings yet");
+        a.cmd("s", false);
+        a.open(&one);
+        assert_eq!(a.ed.buf.syntax, Syntax::Fountain);
+        a.open(&d.join("notes.md"));
+        assert!(a.ed.buf.syntax == Syntax::Markdown && a.body() == "- int. x\n- y\n");
+
         a.cmd("a", false);
         a.named(Backspace);
         assert_eq!(a.body(), "");
@@ -1149,10 +1324,47 @@ mod tests {
         fs::remove_dir_all(&d).unwrap();
     }
 
+    /// Pictures of the outline and of Markdown, for GUION_SHOTS.
+    #[test]
+    fn outline_looks() {
+        let shot = |name: &str, view: &mut View, buf: &Buffer, left: &str, right: &str, prompt| {
+            let (w, h) = (1300, 1100);
+            view.reset();
+            view.resize(w, h, 28.0, 1.5);
+            let mut px = vec![0u32; w * h];
+            view.paint(&mut px, buf, false, "", &Bar { left, right, prompt });
+            if let Ok(dir) = std::env::var("GUION_SHOTS") {
+                let mut out = format!("P6 {w} {h} 255\n").into_bytes();
+                out.extend(px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));
+                fs::write(format!("{dir}/{name}.ppm"), out).unwrap();
+            }
+        };
+        let mut a = App::new();
+        a.view.resize(1300, 1100, 28.0, 1.5);
+        let long = "INT. A VERY LONG CORRIDOR THAT GOES ON AND ON UNDER THE OLD HOUSE - NIGHT";
+        a.ed = Editor::new(&format!("# Act One\n\n## The kettle\n\nINT. KITCHEN - NIGHT\n\n### Mara\n\nEXT. ROAD - DAY\n\n{long}\n\n# Act Two\n\nINT. CAR - DAY"));
+        a.outline();
+        a.named(NamedKey::ArrowUp);
+        let Some(Prompt::Jump(o)) = &mut a.prompt else { panic!() };
+        assert!(o.list.line(5).trim_end().ends_with('…'));
+        shot("outline", &mut o.view, &o.list, "go to: ", "7/8", true);
+        a.prompt = None;
+        a.ed = Editor::new(include_str!("../help/markdown.md"));
+        a.ed.buf.syntax = Syntax::Markdown;
+        a.toggle_help(Sheet::Markup);
+        let (_, b, v) = a.help.as_mut().unwrap();
+        shot("mdhelp", v, b, "", "", false);
+        let mut b = Buffer::new("# Notes on *Kettle*\n\nA short film about **waiting**. See [the draft](kettle.fountain) or\nhttps://fountain.io, and `INT.` headings.\n\n## To do\n\n- [x] name the neighbour\n- [ ] the second scene needs a reason for Mara to stay in the kitchen after the kettle stops\n  - maybe the _letter_\n\n1. first\n2. second\n\n### Quotes\n\n> Nobody in the house gets up to stop it, because nobody in the house can.\n\n```\nguion kettle\n```");
+        b.syntax = Syntax::Markdown;
+        shot("mdnotes", v, &b, "notes.md", "F1 help   1/1", false);
+    }
+
     #[test]
     fn help_fits_the_page() {
         let mut a = App::new();
-        for sheet in [Sheet::Keys, Sheet::Fountain] {
+        for (sheet, syntax) in [(Sheet::Keys, Syntax::Fountain), (Sheet::Markup, Syntax::Fountain), (Sheet::Markup, Syntax::Markdown)] {
+            a.help = None;
+            a.ed.buf.syntax = syntax;
             a.toggle_help(sheet);
             for l in a.help.as_ref().unwrap().1.lines() {
                 assert!(l.chars().count() <= WIDTH, "{l}");

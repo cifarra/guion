@@ -1,4 +1,5 @@
 //! Loading, atomic saving and crash recovery.
+use crate::text::Syntax;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -22,6 +23,12 @@ fn err(m: &str) -> io::Error {
 pub fn stamp(path: &Path) -> Stamp {
     let m = fs::metadata(path).ok()?;
     Some((m.modified().ok()?, m.len()))
+}
+
+/// Markdown by its suffix, a script otherwise.
+pub fn syntax(path: &Path) -> Syntax {
+    let md = |e: &std::ffi::OsStr| ["md", "markdown", "mdown"].iter().any(|m| e.eq_ignore_ascii_case(m));
+    if path.extension().is_some_and(md) { Syntax::Markdown } else { Syntax::Fountain }
 }
 
 /// A missing file loads as empty, with no stamp.

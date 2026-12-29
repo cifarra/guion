@@ -1,8 +1,9 @@
 //! Wrapping, scrolling and painting into a pixel buffer. No window needed.
 use crate::editor::{indent, WIDTH};
 use crate::font::{Fonts, Glyph, BOLD, BOLD_ITALIC, ITALIC, REGULAR};
+use crate::md;
 use crate::style::{mix, styles, Element, Style, Theme};
-use crate::text::{len, pos, Buffer, Pos};
+use crate::text::{len, pos, Buffer, Pos, Syntax};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -17,8 +18,9 @@ pub struct Row {
     pub pad: usize,
 }
 
-/// Wrap at spaces, which may hang past the edge.
-pub fn wrap(lines: &[String], cols: usize) -> Vec<Row> {
+/// Wrap at spaces, which may hang past the edge. `hang` is the column where
+/// the text of a line starts; its other rows line up with that.
+pub fn wrap(lines: &[String], cols: usize, hang: fn(&str) -> usize) -> Vec<Row> {
     let mut rows = Vec::with_capacity(lines.len());
     for (line, l) in lines.iter().enumerate() {
         let n = len(l);
@@ -27,7 +29,8 @@ pub fn wrap(lines: &[String], cols: usize) -> Vec<Row> {
             continue;
         }
         let c: Vec<char> = l.chars().collect();
-        let hang = indent(l).min(cols / 2);
+        let text = hang(l);
+        let hang = text.min(cols / 2);
         let (mut start, mut pad) = (0, 0);
         loop {
             let room = cols - pad;
@@ -35,7 +38,7 @@ pub fn wrap(lines: &[String], cols: usize) -> Vec<Row> {
                 rows.push(Row { line, start, end: n, pad });
                 break;
             }
-            let lead = if start == 0 { indent(l) } else { 0 };
+            let lead = if start == 0 { text } else { 0 };
             let cut = (start + lead + 1..=start + room).rev().find(|&i| c[i] == ' ' || c[i - 1] == ' ');
             let mut end = cut.unwrap_or(start + room);
             while end < n && c[end] == ' ' {
@@ -72,7 +75,7 @@ pub struct View {
     cols: usize,
     rows: Vec<Row>,
     styles: Vec<Vec<Style>>,
-    rev: Option<u64>,
+    rev: Option<(u64, Syntax)>,
     pub scroll: f32,
     goal: Option<usize>,
 }
@@ -101,7 +104,11 @@ impl View {
 
     /// Another empty view that looks the same.
     pub fn like(&self) -> View {
-        View::new(self.fonts.clone(), self.theme.clone())
+        let mut v = View::new(self.fonts.clone(), self.theme.clone());
+        if self.px > 0.0 {
+            v.resize(self.w, self.h, self.px, self.line);
+        }
+        v
     }
     pub fn dress(&mut self, fonts: Rc<Fonts>, theme: Theme) {
         (self.fonts, self.theme) = (fonts, theme);
@@ -128,10 +135,10 @@ impl View {
     }
 
     pub fn update(&mut self, b: &Buffer) {
-        if self.rev != Some(b.rev) {
-            self.rows = wrap(b.lines(), self.cols);
-            self.styles = styles(b.lines(), &self.theme);
-            self.rev = Some(b.rev);
+        if self.rev != Some((b.rev, b.syntax)) {
+            self.rows = wrap(b.lines(), self.cols, if b.syntax == Syntax::Markdown { md::hang } else { indent });
+            self.styles = styles(b, &self.theme);
+            self.rev = Some((b.rev, b.syntax));
         }
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
     }

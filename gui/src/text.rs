@@ -31,8 +31,19 @@ struct Group {
     after: Pos,
 }
 
+/// What the text is, which decides the typing rules and the colors.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Syntax {
+    #[default]
+    Fountain,
+    Markdown,
+    /// Headings indented two spaces a level, for the outline.
+    Outline,
+}
+
 pub struct Buffer {
     lines: Vec<String>,
+    pub syntax: Syntax,
     pub cur: Pos,
     pub anchor: Option<Pos>,
     /// Bumped on every change, so views know when to rebuild.
@@ -49,6 +60,7 @@ impl Buffer {
     pub fn new(text: &str) -> Self {
         Buffer {
             lines: text.split('\n').map(String::from).collect(),
+            syntax: Syntax::default(),
             cur: Pos::default(),
             anchor: None,
             rev: 0,

@@ -1,5 +1,7 @@
-//! Themes and Fountain highlighting.
+//! Themes and highlighting. Markdown has its own rules in md.rs.
 use crate::editor::{indent, is_scene, is_transition, kind, title_lines, Kind};
+use crate::md;
+use crate::text::{Buffer, Syntax};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Style {
@@ -30,9 +32,12 @@ pub enum Element {
     Emphasis,
     Status,
     Prompt,
+    Code,
+    Link,
+    Quote,
 }
 
-const NAMES: [(&str, Element); 15] = [
+const NAMES: [(&str, Element); 18] = [
     ("action", Element::Action),
     ("scene", Element::Scene),
     ("character", Element::Character),
@@ -48,6 +53,9 @@ const NAMES: [(&str, Element); 15] = [
     ("emphasis", Element::Emphasis),
     ("status", Element::Status),
     ("prompt", Element::Prompt),
+    ("code", Element::Code),
+    ("link", Element::Link),
+    ("quote", Element::Quote),
 ];
 
 impl Element {
@@ -107,7 +115,7 @@ impl Theme {
             (Dialogue, strong(0.4)),
             (Parenthetical, italic(faint(0.74))),
             (Transition, faint(0.74)),
-            (Section, bold(faint(0.74))),
+            (Section, bold(plain(fg))),
             (Synopsis, italic(faint(0.55))),
             (Note, italic(faint(0.55))),
             (Title, faint(0.74)),
@@ -116,6 +124,9 @@ impl Theme {
             (Emphasis, strong(0.4)),
             (Status, faint(0.46)),
             (Prompt, strong(0.7)),
+            (Code, strong(0.4)),
+            (Link, Style { under: true, ..strong(0.4) }),
+            (Quote, italic(faint(0.74))),
         ] {
             *t.of_mut(e) = s;
         }
@@ -127,10 +138,33 @@ impl Theme {
     pub fn of_mut(&mut self, e: Element) -> &mut Style {
         &mut self.elements[e as usize]
     }
+    /// A section: deeper ones are fainter.
+    pub fn section(&self, level: usize) -> Style {
+        let st = self.of(Element::Section);
+        let k = [1.0, 0.78, 0.6][level.clamp(1, 3) - 1];
+        Style { fg: mix(self.bg, st.fg, k), ..st }
+    }
+    /// A Markdown heading: the first level looks like a scene heading.
+    pub fn heading(&self, level: usize) -> Style {
+        if level <= 1 { self.of(Element::Scene) } else { self.section(level - 1) }
+    }
 }
 
 /// One style per char, for every line.
-pub fn styles(lines: &[String], theme: &Theme) -> Vec<Vec<Style>> {
+pub fn styles(b: &Buffer, theme: &Theme) -> Vec<Vec<Style>> {
+    match b.syntax {
+        Syntax::Fountain => fountain(b.lines(), theme),
+        Syntax::Markdown => md::styles(b.lines(), theme),
+        Syntax::Outline => {
+            let style = |l: &String| {
+                if is_scene(l.trim()) { theme.of(Element::Action) } else { theme.section(indent(l) / 2 + 1) }
+            };
+            b.lines().iter().map(|l| vec![style(l); l.chars().count()]).collect()
+        }
+    }
+}
+
+fn fountain(lines: &[String], theme: &Theme) -> Vec<Vec<Style>> {
     let title = title_lines(lines);
     let mut open: Option<&str> = None; // closing mark of the note or cut we are in
     lines
@@ -139,9 +173,13 @@ pub fn styles(lines: &[String], theme: &Theme) -> Vec<Vec<Style>> {
         .map(|(y, l)| {
             let c: Vec<char> = l.chars().collect();
             let (base, inline) = if y < title { (Element::Title, false) } else { element(l) };
-            let mut st = vec![theme.of(base); c.len()];
+            let to = match base {
+                Element::Section => theme.section(c.iter().take_while(|&&k| k == '#').count()),
+                e => theme.of(e),
+            };
+            let mut st = vec![to; c.len()];
             if inline {
-                emphasis(&c, 0, &mut st, theme);
+                emphasis(&c, 0, &mut st, theme, false);
             }
             let note = theme.of(Element::Note);
             let mut i = 0;
@@ -187,7 +225,9 @@ fn element(l: &str) -> (Element, bool) {
     }
 }
 
-fn emphasis(c: &[char], from: usize, st: &mut [Style], theme: &Theme) {
+/// In Markdown _ is another *, but not inside words.
+pub fn emphasis(c: &[char], from: usize, st: &mut [Style], theme: &Theme, md: bool) {
+    let word = |i: usize| c.get(i).is_some_and(|k| k.is_alphanumeric());
     let mut i = 0;
     while i < c.len() {
         if c[i] == '\\' {
@@ -197,11 +237,14 @@ fn emphasis(c: &[char], from: usize, st: &mut [Style], theme: &Theme) {
         let run = c[i..].iter().take_while(|&&k| k == c[i]).count();
         let n = match c[i] {
             '*' => run.min(3),
+            '_' if md => run.min(3),
             '_' => 1,
             _ => 0,
         };
         let opens = n > 0 && c.get(i + n).is_some_and(|k| !k.is_whitespace());
-        let close = if opens { closing(c, i + n, c[i], n) } else { None };
+        let inner = md && c[i] == '_';
+        let opens = opens && !(inner && i > 0 && word(i - 1));
+        let close = if opens { closing(c, i + n, c[i], n, inner) } else { None };
         let Some(j) = close else {
             i += n.max(1);
             continue;
@@ -210,24 +253,26 @@ fn emphasis(c: &[char], from: usize, st: &mut [Style], theme: &Theme) {
             let to = theme.of(if n >= 2 { Element::Strong } else { Element::Emphasis });
             s.fg = to.fg;
             s.bold |= n >= 2 && to.bold;
-            s.italic |= (c[i] == '*' && n != 2) || to.italic;
-            s.under |= c[i] == '_' || to.under;
+            s.italic |= ((c[i] == '*' || md) && n != 2) || to.italic;
+            s.under |= (c[i] == '_' && !md) || to.under;
         }
         for k in (i..i + n).chain(j..j + n) {
             st[from + k] = theme.of(Element::Markup);
         }
-        emphasis(&c[i + n..j], from + i + n, st, theme);
+        emphasis(&c[i + n..j], from + i + n, st, theme, md);
         i = j + n;
     }
 }
 
 /// Where the `n` marks that end this emphasis start. Runs of another length
 /// belong to emphasis inside it, except that *** can end two at once.
-fn closing(c: &[char], from: usize, mark: char, n: usize) -> Option<usize> {
+/// `inner` skips marks inside words.
+fn closing(c: &[char], from: usize, mark: char, n: usize, inner: bool) -> Option<usize> {
     let mut j = from + 1;
     while j < c.len() {
         let run = c[j..].iter().take_while(|&&k| k == mark).count();
         let ends = run > 0 && !c[j - 1].is_whitespace() && c[j - 1] != '\\';
+        let ends = ends && !(inner && c.get(j + run).is_some_and(|k| k.is_alphanumeric()));
         if ends && (run == n || run == 3) {
             return Some(j + run - n);
         }

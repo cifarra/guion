@@ -16,7 +16,8 @@ theme = mono
 # background, foreground, cursor-color, selection-background,
 # selection-foreground, and these, which also take bold, italic, underline
 # or plain: scene, action, character, dialogue, parenthetical, transition,
-# section, synopsis, note, title, markup, strong, emphasis, status, prompt
+# section, synopsis, note, title, markup, strong, emphasis, status, prompt,
+# and for Markdown: code, link, quote
 #
 # scene = #ffcc66 bold
 # note = italic

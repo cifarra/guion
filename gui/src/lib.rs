@@ -1,9 +1,10 @@
 #![forbid(unsafe_code)]
-//! Everything except the window: text, Fountain rules, layout, painting, files.
+//! Everything except the window: text, Fountain and Markdown rules, layout, painting, files.
 pub mod config;
 pub mod editor;
 pub mod file;
 pub mod font;
+pub mod md;
 pub mod style;
 pub mod text;
 pub mod view;

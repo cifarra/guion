@@ -78,7 +78,7 @@ fn wraps_without_losing_text() {
     let l = ["", "word", "a b  c   dddddddddddddddddddddd e", "          speech that is long (V.O.)  ", "                         x y"];
     let l: Vec<String> = l.map(String::from).to_vec();
     for cols in 8..40 {
-        let rows = wrap(&l, cols);
+        let rows = wrap(&l, cols, guion::editor::indent);
         for (y, s) in l.iter().enumerate() {
             let got: String = rows.iter().filter(|r| r.line == y)
                 .map(|r| s.chars().skip(r.start).take(r.end - r.start).collect::<String>()).collect();

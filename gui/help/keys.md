@@ -1,4 +1,4 @@
-# Keys                  (F1 or Esc closes, F2 Fountain)
+# Keys                  (F1 or Esc closes, F2 markup)
 
 ## Writing
 
@@ -19,6 +19,7 @@
 ## Getting around
 
     Alt-Up / Down     previous / next scene
+    MOD-P             outline: type to filter, Enter to go
     MOD-F             find
     MOD-G             find next   (Shift: previous)
 
@@ -28,6 +29,12 @@
     MOD-L             lay out a whole imported script
     MOD-Z             undo        (Shift: redo)
     MOD-X  C  V  A    cut, copy, paste, select all
+
+## Markdown                (files ending in .md)
+
+    Enter             next list item; on an empty one, leave
+    Tab               nest the item    (Shift: back out)
+    Alt-Up / Down     previous / next heading
 
 ## Files
 
@@ -44,4 +51,4 @@
     Shift-MOD-T       try fonts
     MOD-,             settings: theme, colors, font
     F1                this page
-    F2                Fountain markup
+    F2                Fountain or Markdown markup

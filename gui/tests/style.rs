@@ -1,10 +1,11 @@
 use guion::style::{plain, styles, Element, Theme};
+use guion::text::Buffer;
 
 /// b bold, i italic, x both, u underlined, - markup, . plain
 fn marks(line: &str) -> String {
     let t = Theme::new(0x111111, 0xb4b4b4);
     let markup = t.of(Element::Markup);
-    styles(&["x".into(), line.into()], &t)[1]
+    styles(&Buffer::new(&format!("x\n{line}")), &t)[1]
         .iter()
         .map(|s| match (s.bold, s.italic, s.under) {
             _ if *s == markup => '-',

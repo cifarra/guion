@@ -3,7 +3,8 @@
 //!
 //! Fountain ignores leading spaces on everything but action, so the layout is
 //! real text and the file stays portable.
-use crate::text::{byte, len, pos, Buffer, Pos};
+use crate::md;
+use crate::text::{byte, len, pos, Buffer, Pos, Syntax};
 
 pub const DIALOGUE: usize = 10;
 pub const PAREN: usize = 15;
@@ -111,6 +112,9 @@ impl Editor {
     fn in_title(&self, y: usize) -> bool {
         y < title_lines(self.buf.lines())
     }
+    fn md(&self) -> bool {
+        self.buf.syntax == Syntax::Markdown
+    }
     fn cmd(&mut self, typing: bool, f: impl FnOnce(&mut Self)) {
         self.buf.begin(typing);
         f(self);
@@ -170,6 +174,9 @@ impl Editor {
         self.hint = None;
         self.buf.delete_selection();
         let at = self.buf.cur;
+        if self.md() {
+            return self.buf.replace(at, at, r);
+        }
         let s = self.buf.line(at.y);
         if indent(s) == CHARACTER && at.x >= CHARACTER {
             let keep = s.trim().starts_with('@');
@@ -236,6 +243,9 @@ impl Editor {
             self.accept();
         }
         self.buf.delete_selection();
+        if self.md() {
+            return self.next_item();
+        }
         let Pos { x, y } = self.buf.cur;
         let mut s = self.buf.line(y).to_string();
         let (k, n) = (kind(&s), len(&s));
@@ -294,12 +304,12 @@ impl Editor {
         let at = self.buf.cur;
         let Pos { x, y } = at;
         let s = self.buf.line(y).to_string();
-        if x > 0 && blank(&s) {
+        if !self.md() && x > 0 && blank(&s) {
             self.set_lines(y, y, ""); // empty slot: back to the margin
             return;
         }
         let p = self.buf.above(y);
-        if x == DIALOGUE && kind(&s) == Kind::Dialogue && kind(p) == Kind::Dialogue {
+        if !self.md() && x == DIALOGUE && kind(&s) == Kind::Dialogue && kind(p) == Kind::Dialogue {
             let p = p.trim_end().to_string();
             self.set_lines(y - 1, y, &format!("{p} {}", s.trim()));
             self.go(len(&p), y - 1);
@@ -319,7 +329,10 @@ impl Editor {
     }
 
     pub fn tab(&mut self) {
-        self.cmd(false, |e| e.do_tab());
+        self.cmd(false, |e| if e.md() { e.shift(false) } else { e.do_tab() });
+    }
+    pub fn back_tab(&mut self) {
+        self.cmd(false, |e| if e.md() { e.shift(true) } else { e.do_tab() });
     }
     fn do_tab(&mut self) {
         if self.hinted() {
@@ -360,9 +373,121 @@ impl Editor {
         });
     }
 
-    /// Previous or next scene heading.
+    // Markdown lists
+
+    fn in_code(&self, y: usize) -> bool {
+        matches!(md::blocks(self.buf.lines())[y], md::Block::Code | md::Block::Fence | md::Block::Front)
+    }
+    /// The nearest list item above `y` that is indented less than `n`.
+    fn item_above(&self, y: usize, n: usize) -> Option<md::Item> {
+        let above = (0..y).rev().map(|y| self.buf.line(y)).filter(|l| !blank(l));
+        above
+            .map(|l| (l, md::item(l).filter(|i| i.list)))
+            .take_while(|(l, i)| i.is_some() || indent(l) > 0)
+            .find_map(|(_, i)| i.filter(|i| i.indent < n))
+    }
+    /// Enter: another item, or out of the list if this one is empty.
+    fn next_item(&mut self) {
+        let Pos { x, y } = self.buf.cur;
+        let s = self.buf.line(y).to_string();
+        let item = md::item(&s).filter(|i| x >= i.text && !self.in_code(y));
+        let Some(i) = item else { return self.newline() };
+        let rest = &s[byte(&s, i.text)..];
+        if blank(rest) {
+            let up = self.item_above(y, i.indent).filter(|_| i.list);
+            let to = up.map_or(String::new(), |u| sp(u.indent) + &u.next);
+            return self.set_lines(y, y, &to);
+        }
+        let skip = indent(&s[byte(&s, x)..]);
+        self.buf.replace(pos(x, y), pos(x + skip, y), &format!("\n{}{}", sp(i.indent), i.next));
+    }
+    /// Tab and Shift-Tab: nest list items, indent anything else.
+    fn shift(&mut self, back: bool) {
+        let cur = self.buf.cur;
+        let (a, b) = self.buf.selection().unwrap_or((cur, cur));
+        let many = a.y != b.y;
+        let last = if many && b.x == 0 { b.y - 1 } else { b.y };
+        let s = self.buf.line(a.y);
+        let n = indent(s);
+        let list = md::item(s).is_some_and(|i| i.list) && !self.in_code(a.y);
+        if !list && !many && !back {
+            self.buf.delete_selection();
+            return self.buf.replace(a, a, &sp(4 - a.x % 4));
+        }
+        let by = match (list, back) {
+            (true, true) => n - self.item_above(a.y, n).map_or(0, |i| i.indent),
+            (true, false) => self.item_above(a.y, n + 1).map_or(2, |i| i.nest.saturating_sub(n)),
+            _ => 4,
+        };
+        let shifted = |l: &str| match back {
+            true => l[indent(l).min(by)..].to_string(),
+            false if blank(l) => l.to_string(),
+            false => sp(by) + l,
+        };
+        let new: Vec<String> = (a.y..=last).map(|y| shifted(self.buf.line(y))).collect();
+        if (a.y..=last).all(|y| self.buf.line(y) == new[y - a.y]) {
+            return;
+        }
+        self.set_lines(a.y, last, &new.join("\n"));
+        if many {
+            self.buf.anchor = Some(pos(0, a.y));
+            self.buf.cur = pos(len(self.buf.line(last)), last);
+        } else {
+            let x = if back { cur.x.saturating_sub(n.min(by)) } else { cur.x + by };
+            self.go(x, cur.y);
+            if list {
+                self.renumber(cur.y);
+            }
+        }
+    }
+    /// Give a numbered item that moved the number its new place calls for.
+    fn renumber(&mut self, y: usize) {
+        let count = |s: &str| s.bytes().take_while(u8::is_ascii_digit).count();
+        let (cur, s) = (self.buf.cur, self.buf.line(y));
+        let n = indent(s);
+        let old = count(&s[n..]);
+        let new = match self.item_above(y, n + 1) {
+            Some(i) if i.indent == n => i.next[..count(&i.next)].to_string(),
+            _ => "1".into(),
+        };
+        if old > 0 && !new.is_empty() && s[n..n + old] != new {
+            self.buf.replace(pos(n, y), pos(n + old, y), &new);
+            self.go((cur.x + new.len()).saturating_sub(old), y);
+        }
+    }
+
+    // finding the way
+
+    /// Sections and scenes, or headings: line, depth from 0, text.
+    pub fn outline(&self) -> Vec<(usize, usize, String)> {
+        let lines = self.buf.lines();
+        if self.md() {
+            let all = md::headings(lines);
+            let top = all.iter().map(|h| h.1).min().unwrap_or(1);
+            return all.into_iter().map(|(y, n, t)| (y, n - top, t)).collect();
+        }
+        let (mut out, mut depth, mut cut) = (vec![], 0, false);
+        for (y, l) in lines.iter().enumerate().skip(title_lines(lines)) {
+            if !cut && l.starts_with('#') {
+                let t = l.trim_start_matches('#');
+                depth = l.len() - t.len();
+                out.push((y, depth - 1, t.trim().to_string()));
+            } else if !cut && kind(l) == Kind::Scene {
+                out.push((y, depth, l.trim().to_string()));
+            }
+            cut = (cut || l.contains("/*")) && !l.contains("*/");
+        }
+        out
+    }
+
+    /// Previous or next scene heading, or any heading in Markdown.
     pub fn scene(&self, back: bool) -> Option<Pos> {
         let y = self.buf.cur.y;
+        if self.md() {
+            let mut all = md::headings(self.buf.lines()).into_iter().map(|h| h.0);
+            let y = if back { all.take_while(|h| *h < y).last() } else { all.find(|h| *h > y) };
+            return y.map(|y| pos(0, y));
+        }
         let hit = |y: &usize| kind(self.buf.line(*y)) == Kind::Scene;
         let y = if back { (0..y).rev().find(hit) } else { (y + 1..self.buf.count()).find(hit) };
         y.map(|y| pos(0, y))
@@ -373,7 +498,7 @@ impl Editor {
     /// Re-wrap the speech under the cursor.
     pub fn reflow(&mut self) {
         let y = self.buf.cur.y;
-        if blank(self.buf.line(y)) || self.in_title(y) {
+        if self.md() || blank(self.buf.line(y)) || self.in_title(y) {
             return;
         }
         let (mut a, mut z) = (y, y);
@@ -396,6 +521,9 @@ impl Editor {
 
     /// Lay out a whole script, e.g. a flush-left file from another app.
     pub fn format(&mut self) {
+        if self.md() {
+            return;
+        }
         let lines = self.buf.lines();
         let title = title_lines(lines);
         let mut out = lines[..title].to_vec();

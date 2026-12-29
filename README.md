@@ -46,13 +46,17 @@ On a Mac, `gui/mac/bundle.sh` builds Guion.app and installs it in
 /Applications.
 
 `F1` shows the keys (`Ctrl` instead of `Cmd` on Linux). `Cmd-T` switches
-themes and `Shift-Cmd-T` fonts, with a live preview. `Cmd-,` opens the settings,
+themes and `Shift-Cmd-T` fonts, with a live preview. `Cmd-P` is the outline:
+type to filter the sections and scenes, Enter to go there. `Cmd-,` opens the settings,
 `~/.config/guion/config`:
 
     theme = light:paper,dark:mono
     font = Menlo
     font-size = 16
     scene = #ffcc66 bold
+
+Files ending in `.md` switch to Markdown: lists continue, Tab nests them, and
+the outline shows the headings. The screenplay rules are off.
 
 Themes are files in `~/.config/guion/themes`, and Ghostty themes work as they
 are. `guion --list-themes` lists what is available. PDF export is only in the micro version for now.
