@@ -35,9 +35,10 @@ pub enum Element {
     Code,
     Link,
     Quote,
+    List,
 }
 
-const NAMES: [(&str, Element); 18] = [
+const NAMES: [(&str, Element); 19] = [
     ("action", Element::Action),
     ("scene", Element::Scene),
     ("character", Element::Character),
@@ -56,6 +57,7 @@ const NAMES: [(&str, Element); 18] = [
     ("code", Element::Code),
     ("link", Element::Link),
     ("quote", Element::Quote),
+    ("list", Element::List),
 ];
 
 impl Element {
@@ -73,6 +75,8 @@ pub struct Theme {
     pub font: String,
     pub size: f32,
     pub line: f32,
+    /// Whether color is on, if this theme has any.
+    pub color: Option<bool>,
     elements: [Style; NAMES.len()],
 }
 
@@ -88,6 +92,44 @@ pub fn mix(a: u32, b: u32, k: f32) -> u32 {
 pub fn is_dark(c: u32) -> bool {
     let (r, g, b) = (c >> 16 & 255, c >> 8 & 255, c & 255);
     r * 299 + g * 587 + b * 114 < 128_000
+}
+
+fn luminance(c: u32) -> f32 {
+    let ch = |s: u32| {
+        let x = (c >> s & 255) as f32 / 255.0;
+        if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
+}
+
+/// From 1, the same, to 21, black on white.
+pub fn contrast(a: u32, b: u32) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// How far from grey, 0 to 255.
+pub fn chroma(c: u32) -> u32 {
+    let ch = [c >> 16 & 255, c >> 8 & 255, c & 255];
+    ch.iter().max().unwrap() - ch.iter().min().unwrap()
+}
+
+/// Make a terminal's color fit for reading next to text: not louder than the
+/// text, and not lost in the background.
+pub fn soften(mut c: u32, bg: u32, fg: u32) -> u32 {
+    let text = contrast(fg, bg);
+    for _ in 0..8 {
+        if chroma(c) > 150 || contrast(c, bg) > text * 1.2 {
+            c = mix(c, fg, 0.1);
+        }
+    }
+    let far = if luminance(fg) > luminance(bg) { 0xffffff } else { 0x000000 };
+    for _ in 0..24 {
+        if contrast(c, bg) < text.min(4.5) {
+            c = mix(c, far, 0.1);
+        }
+    }
+    c
 }
 
 impl Theme {
@@ -107,6 +149,7 @@ impl Theme {
             font: crate::font::BUILT_IN.into(),
             size: 16.0,
             line: 1.5,
+            color: None,
             elements: [plain(fg); NAMES.len()],
         };
         for (e, s) in [
@@ -123,6 +166,7 @@ impl Theme {
             (Strong, bold(strong(0.7))),
             (Emphasis, strong(0.4)),
             (Status, faint(0.46)),
+            (List, faint(0.46)),
             (Prompt, strong(0.7)),
             (Code, strong(0.4)),
             (Link, Style { under: true, ..strong(0.4) }),
@@ -137,6 +181,16 @@ impl Theme {
     }
     pub fn of_mut(&mut self, e: Element) -> &mut Style {
         &mut self.elements[e as usize]
+    }
+    /// Color the structure and leave the prose alone.
+    pub fn tint(&mut self, accents: [Option<u32>; 4]) {
+        use Element::*;
+        for (color, to) in accents.iter().zip([&[Scene][..], &[Character, List], &[Section], &[Transition, Link]]) {
+            for e in to {
+                let st = self.of_mut(*e);
+                st.fg = color.unwrap_or(st.fg);
+            }
+        }
     }
     /// A section: deeper ones are fainter.
     pub fn section(&self, level: usize) -> Style {

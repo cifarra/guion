@@ -146,7 +146,7 @@ pub fn styles(lines: &[String], theme: &Theme) -> Vec<Vec<Style>> {
                         let (mark, text) = match (i.list, i.done) {
                             (false, _) => (Element::Markup, Element::Quote),
                             (_, true) => (Element::Status, Element::Status),
-                            _ => (Element::Status, Element::Action),
+                            _ => (Element::List, Element::Action),
                         };
                         let from = i.text.min(c.len());
                         let mut st = all(text);

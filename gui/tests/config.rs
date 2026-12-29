@@ -1,6 +1,6 @@
 use guion::config::*;
 use guion::font::Library;
-use guion::style::{plain, Element, Style};
+use guion::style::{chroma, contrast, plain, Element, Style};
 use std::fs;
 
 #[test]
@@ -44,6 +44,45 @@ fn settings_and_themes() {
     for t in theme_names() {
         assert_eq!(load_with(&format!("theme = {t}")).1, None, "{t}");
     }
+
+    // color is off unless asked for, and only touches the structure
+    let pal = "background = #282828\nforeground = #ebdbb2\npalette = 3=#d79921\npalette = 11=#fabd2f\npalette = 4=#458588\npalette = 12=#839496\n";
+    fs::write(d.join("themes/Pal"), pal).unwrap();
+    let off = load_with("theme = Pal").0.dark;
+    let (on, e) = load_with("theme = Pal\ncolor = on\naccent-4 = #123456\ncharacter = #ffffff");
+    let on = on.dark;
+    assert_eq!((e, off.color, on.color, base.dark.color), (None, Some(false), Some(true), None));
+    assert!(chroma(off.of(Element::Scene).fg) < 60 && chroma(on.of(Element::Scene).fg) > 100);
+    assert!(on.of(Element::Scene).bold);
+    // the bright blue is a grey, so the normal one is used
+    assert!(chroma(on.of(Element::List).fg) > 40);
+    assert_eq!((on.of(Element::Link).fg, on.of(Element::Character).fg), (0x123456, 0xffffff));
+    for e in [Element::Action, Element::Dialogue, Element::Section, Element::Note, Element::Strong] {
+        assert_eq!(on.of(e), off.of(e));
+    }
+    assert_eq!(load_with("theme = night").0.dark.color, Some(true));
+    assert_eq!(load_with("theme = night\ncolor = off").0.dark.color, Some(false));
+    assert_eq!(load_with("theme = mono\ncolor = on").0.dark, base.dark);
+    assert_eq!(err("color = maybe"), "config line 1: color must be on or off");
+
+    // every accent of every theme can be read
+    let (mut worst, mut n) = ((99.0, String::new()), 0);
+    for t in theme_names() {
+        let c = load_with(&format!("theme = {t}\ncolor = on")).0.dark;
+        if c.color.is_none() {
+            continue;
+        }
+        n += 1;
+        let text = contrast(c.of(Element::Action).fg, c.bg);
+        for e in [Element::Scene, Element::Character, Element::Section, Element::Link] {
+            let k = contrast(c.of(e).fg, c.bg);
+            if k < worst.0 {
+                worst = (k, format!("{t} {e:?}, text {text:.1}"));
+            }
+            assert!(k >= text.min(4.5) - 0.1, "{t} {e:?} {k}, text {text}");
+        }
+    }
+    println!("{n} themes in color, faintest accent {worst:?}");
 
     // mistakes are named and change nothing else
     assert_eq!(err("\nscene = purplish"), "config line 2: unknown color purplish");

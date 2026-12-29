@@ -1,15 +1,17 @@
 //! ~/.config/guion/config and themes. Same `key = value` format and color
 //! names as Ghostty, so its themes work here unchanged.
 use crate::file;
-use crate::style::{Element, Style, Theme};
+use crate::style::{chroma, is_dark, soften, Element, Style, Theme};
 use std::path::{Path, PathBuf};
 
 pub const TEMPLATE: &str = include_str!("../help/config");
-const BUILT_IN: [(&str, &str); 4] = [
+const BUILT_IN: [(&str, &str); 6] = [
     ("mono", include_str!("../themes/mono")),
     ("paper", include_str!("../themes/paper")),
     ("amber", include_str!("../themes/amber")),
     ("green", include_str!("../themes/green")),
+    ("night", include_str!("../themes/night")),
+    ("day", include_str!("../themes/day")),
 ];
 
 #[derive(Clone, PartialEq, Debug)]
@@ -93,6 +95,14 @@ fn build(text: &str, dir: Option<&Path>, errs: &mut Vec<String>) -> Config {
             }
         }
         let mut t = Theme::new(bg, fg);
+        let accents = accents(&all, bg, fg);
+        if accents.iter().any(Option::is_some) {
+            let on = all.iter().rev().find(|p| p.1 == "color").is_some_and(|p| p.2 == "on");
+            t.color = Some(on);
+            if on {
+                t.tint(accents);
+            }
+        }
         for (i, &(n, k, v)) in all.iter().enumerate() {
             let place = if i < from_theme { format!("theme {name}") } else { "config".into() };
             match set(&mut t, k, v) {
@@ -111,11 +121,33 @@ fn build(text: &str, dir: Option<&Path>, errs: &mut Vec<String>) -> Config {
     Config { light, dark, light_name, dark_name, auto }
 }
 
+/// The theme's four accents: its own, or else from its terminal palette.
+fn accents(all: &[(usize, &str, &str)], bg: u32, fg: u32) -> [Option<u32>; 4] {
+    let get = |key: &str| all.iter().rev().find(|p| p.1 == key).and_then(|p| color(p.2));
+    let palette = |n: usize| {
+        let mut slots = all.iter().rev().filter(|p| p.1 == "palette").filter_map(|p| p.2.split_once('='));
+        slots.find(|s| s.0.trim().parse() == Ok(n)).and_then(|s| color(s.1.trim()))
+    };
+    // yellow, blue, magenta, cyan
+    [("accent-1", 3), ("accent-2", 4), ("accent-3", 5), ("accent-4", 6)].map(|(key, n)| {
+        get(key).or_else(|| {
+            let normal = palette(n)?;
+            // bright colors suit a dark page, but some themes keep greys there
+            let bright = palette(n + 8).filter(|b| is_dark(bg) && chroma(*b) * 2 > chroma(normal));
+            Some(soften(bright.unwrap_or(normal), bg, fg))
+        })
+    })
+}
+
 /// The settings as they would be with another theme on the `light` or dark
-/// side. Without `auto` there is only one side.
-pub fn preview(dir: Option<&Path>, now: &Config, name: &str, light: bool) -> Config {
+/// side, and color turned on or off. Without `auto` there is only one side.
+pub fn preview(dir: Option<&Path>, now: &Config, name: &str, light: bool, color: Option<bool>) -> Config {
     let text = dir.and_then(|d| file::load(&d.join("config")).ok()).map_or(String::new(), |l| l.text);
-    let c = build(&with_line(&text, "theme", name), dir, &mut vec![]);
+    let mut text = with_line(&text, "theme", name);
+    if let Some(on) = color {
+        text = with_line(&text, "color", on_off(on));
+    }
+    let c = build(&text, dir, &mut vec![]);
     let mut new = now.clone();
     if light || !now.auto {
         (new.light, new.light_name) = (c.light, name.to_string());
@@ -136,6 +168,12 @@ pub fn preview_font(now: &Config, name: &str) -> Config {
 /// Write the themes of `c` into the config file, leaving the rest alone.
 pub fn keep_theme(c: &Config) -> std::io::Result<()> {
     keep("theme", &if c.auto { format!("light:{},dark:{}", c.light_name, c.dark_name) } else { c.dark_name.clone() })
+}
+pub fn keep_color(on: bool) -> std::io::Result<()> {
+    keep("color", on_off(on))
+}
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
 }
 pub fn keep_font(name: &str) -> std::io::Result<()> {
     keep("font", name)
@@ -198,6 +236,7 @@ fn set(t: &mut Theme, k: &str, v: &str) -> Option<Result<(), String>> {
             t.font = v.to_string();
             return Some(Ok(()));
         }
+        "color" => return Some(if ["on", "off"].contains(&v) { Ok(()) } else { Err("color must be on or off".into()) }),
         "font-size" => return Some(number(&mut t.size, 6.0, 72.0)),
         "line-height" => return Some(number(&mut t.line, 1.0, 3.0)),
         // Ghostty can point at the text's own colors; our defaults already fit
@@ -206,7 +245,7 @@ fn set(t: &mut Theme, k: &str, v: &str) -> Option<Result<(), String>> {
     }
     let c = color(v);
     match k {
-        "background" | "foreground" => {}
+        "background" | "foreground" | "accent-1" | "accent-2" | "accent-3" | "accent-4" => {}
         "cursor-color" => t.cursor = c.unwrap_or(t.cursor),
         "selection-background" => t.select = c.unwrap_or(t.select),
         "selection-foreground" => t.select_text = c.or(t.select_text),

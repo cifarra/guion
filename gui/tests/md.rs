@@ -109,6 +109,7 @@ fn marks(text: &str) -> String {
     let last = styles(&b, &t).pop().unwrap();
     last.into_iter()
         .map(|s| match (s.bold, s.italic) {
+            _ if is(s, Element::List) => 's',
             _ if is(s, Element::Markup) => '-',
             _ if is(s, Element::Status) => 's',
             _ if is(s, Element::Quote) => 'q',

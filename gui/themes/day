@@ -1,0 +1,10 @@
+background = #faf7f0
+foreground = #3f3c37
+cursor-color = #a4501f
+selection-background = #e6dcc6
+
+color = on
+accent-1 = #a4501f
+accent-2 = #2b5f8a
+accent-3 = #7c4386
+accent-4 = #2f6f5b

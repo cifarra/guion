@@ -58,6 +58,10 @@ type to filter the sections and scenes, Enter to go there. `Cmd-,` opens the set
 Files ending in `.md` switch to Markdown: lists continue, Tab nests them, and
 the outline shows the headings. The screenplay rules are off.
 
+`color = on`, or Tab in the theme switcher, colors headings, names, sections,
+lists and links with the theme's accents. The prose stays in the text color.
+`night` and `day` are made for it.
+
 Themes are files in `~/.config/guion/themes`, and Ghostty themes work as they
 are. `guion --list-themes` lists what is available. PDF export is only in the micro version for now.
 

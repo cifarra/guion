@@ -127,3 +127,26 @@ fn themes_and_fonts() {
     }
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+/// The same page with color off and on, for GUION_SHOTS.
+#[test]
+fn colors() {
+    let e = Editor::new("INT. KITCHEN - NIGHT\n\nRain on the window. A kettle **screams** and nobody in the house gets up to stop it.\n\n                    MARA\n               (quietly)\n          I told you not to come here again\n          and yet here you are.\n\n[[hold on her hands]]\n\n                                                     CUT TO:\n\n# Act Two\n\n## The road\n\n= She learns the truth.\n\nEXT. ROAD - DAY\n\nMara walks.");
+    let mut n = Editor::new("# Notes on Kettle\n\nA short film about **waiting**. See\n[the draft](kettle.fountain).\n\n## To do\n\n- [x] name the neighbour\n- [ ] a reason for Mara to stay\n  - maybe the *letter*\n\n1. first\n2. second\n\n### Quotes\n\n> Nobody gets up to stop it.\n\nRun `guion kettle`.");
+    n.buf.syntax = guion::text::Syntax::Markdown;
+    let d = std::env::temp_dir().join(format!("guion-colors-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    for (i, theme) in ["night", "day", "Gruvbox Dark", "Nord", "Dracula", "Catppuccin Latte"].iter().enumerate() {
+        for color in ["off", "on"] {
+            std::fs::write(d.join("config"), format!("theme = {theme}\ncolor = {color}\n")).unwrap();
+            let c = config::load(Some(&d)).0; // mono if Ghostty is not installed
+            let mut v = View::new(Rc::new(Fonts::built_in()), c.dark);
+            v.resize(1300, 1100, 28.0, 1.5);
+            let bar = Bar { left: theme, right: color, prompt: false };
+            shot(&format!("c{i}-{color}-a"), &mut v, &e, 1300, 1100, &bar);
+            v.reset();
+            shot(&format!("c{i}-{color}-b"), &mut v, &n, 1300, 1100, &bar);
+        }
+    }
+    std::fs::remove_dir_all(&d).unwrap();
+}

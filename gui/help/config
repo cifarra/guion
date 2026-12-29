@@ -1,10 +1,16 @@
 # Guion settings. Changes apply when you go back to the Guion window.
 
-# mono, paper, amber, green, a file in themes/ next to this one, or the
-# name of any Ghostty theme if Ghostty is installed.
+# mono, paper, amber, green, night, day, a file in themes/ next to this one,
+# or the name of any Ghostty theme if Ghostty is installed.
 # Cmd-T (Ctrl-T on Linux) in Guion tries them out and writes this line.
 # To follow the system: theme = light:paper,dark:mono
 theme = mono
+
+# Color the headings, names, sections, lists and links, and leave the prose
+# alone. Works with night, day and all Ghostty themes. Tab in the switcher
+# does the same. A theme can bring its own accents: accent-1 (scenes, titles),
+# accent-2 (names, lists), accent-3 (sections), accent-4 (transitions, links)
+# color = on
 
 # Any monospaced font on this computer. Shift-Cmd-T tries them out. Theme files
 # can set these three too; what is set here wins.
@@ -17,7 +23,7 @@ theme = mono
 # selection-foreground, and these, which also take bold, italic, underline
 # or plain: scene, action, character, dialogue, parenthetical, transition,
 # section, synopsis, note, title, markup, strong, emphasis, status, prompt,
-# and for Markdown: code, link, quote
+# and for Markdown: code, link, quote, list
 #
 # scene = #ffcc66 bold
 # note = italic

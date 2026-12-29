@@ -48,6 +48,7 @@ struct Picker {
     hits: Vec<usize>,
     at: usize,
     before: Config,
+    color: Option<bool>, // if Tab changed it
 }
 
 /// The headings, filtered by what was typed, with one marked.
@@ -349,7 +350,7 @@ impl App {
         let at = all.iter().position(|n| n.eq_ignore_ascii_case(now)).unwrap_or(0);
         let hits = (0..all.len()).collect();
         let before = self.config.clone();
-        self.prompt = Some(Prompt::Pick(Box::new(Picker { font, typed: String::new(), all, hits, at, before })));
+        self.prompt = Some(Prompt::Pick(Box::new(Picker { font, typed: String::new(), all, hits, at, before, color: None })));
     }
     fn picker_key(&mut self, mut p: Box<Picker>, key: &Key, text: Option<&str>) {
         let n = p.hits.len();
@@ -358,12 +359,18 @@ impl App {
                 if n == 0 {
                     return;
                 }
-                let kept = if p.font { config::keep_font(&p.all[p.hits[p.at]]) } else { config::keep_theme(&self.config) };
-                if let Err(e) = kept {
-                    self.msg = format!("not kept: {e}");
+                let kept = match p.color {
+                    _ if p.font => config::keep_font(&p.all[p.hits[p.at]]),
+                    Some(on) => config::keep_theme(&self.config).and_then(|_| config::keep_color(on)),
+                    None => config::keep_theme(&self.config),
+                };
+                match kept {
+                    Ok(()) => self.configure(),
+                    Err(e) => self.msg = format!("not kept: {e}"),
                 }
                 return;
             }
+            Key::Named(NamedKey::Tab) if !p.font => p.color = Some(!p.color.or(self.look.color).unwrap_or(false)),
             Key::Named(NamedKey::ArrowDown) if n > 0 => p.at = (p.at + 1) % n,
             Key::Named(NamedKey::ArrowUp) if n > 0 => p.at = (p.at + n - 1) % n,
             _ => {
@@ -382,7 +389,7 @@ impl App {
             self.config = if p.font {
                 config::preview_font(&self.config, &p.all[i])
             } else {
-                config::preview(config::dir().as_deref(), &self.config, &p.all[i], self.light())
+                config::preview(config::dir().as_deref(), &self.config, &p.all[i], self.light(), p.color)
             };
             self.dress();
         } else {
@@ -520,7 +527,17 @@ impl App {
         };
         let right = match &self.prompt {
             Some(Prompt::Pick(p)) => match p.hits.get(p.at) {
-                Some(&i) => format!("{}  {}/{}", p.all[i], p.at + 1, p.hits.len()),
+                Some(&i) => {
+                    let which = format!("{}  {}/{}", p.all[i], p.at + 1, p.hits.len());
+                    let tab = match (self.look.color, p.color) {
+                        _ if p.font => "",
+                        (None, Some(true)) => "   no colors",
+                        (Some(true), _) => "   Tab: mono",
+                        _ => "   Tab: color",
+                    };
+                    let fits = left.chars().count() + which.chars().count() + tab.len() + 2 <= WIDTH;
+                    if fits { which + tab } else { which }
+                }
                 None => "no match".into(),
             },
             Some(Prompt::Jump(o)) if o.hits.is_empty() => "no match".into(),
@@ -1244,6 +1261,31 @@ mod tests {
         a.named(Enter);
         assert_eq!(fs::read_to_string(&config).unwrap(), "theme = light:paper,dark:amber\n");
         assert!(a.body() == "X");
+
+        // Tab in the switcher turns color on and off
+        fs::write(&config, "theme = night\n").unwrap();
+        a.configure();
+        assert_eq!(a.look.color, Some(true)); // the theme asks for it
+        a.cmd("t", false);
+        a.named(Tab);
+        assert_eq!(a.look.color, Some(false));
+        a.named(Escape);
+        assert_eq!((a.look.color, fs::read_to_string(&config).unwrap().as_str()), (Some(true), "theme = night\n"));
+        a.cmd("t", false);
+        a.named(Tab);
+        a.named(ArrowDown);
+        a.named(Enter);
+        assert_eq!(fs::read_to_string(&config).unwrap(), "theme = day\ncolor = off\n");
+        a.cmd("t", false);
+        a.text("mono"); // has none, but Tab still counts for the next one
+        a.named(Tab);
+        assert_eq!(a.look.color, None);
+        for _ in 0..4 {
+            a.named(Backspace);
+        }
+        a.text("day");
+        a.named(Enter);
+        assert!(fs::read_to_string(&config).unwrap().contains("color = on") && a.look.color == Some(true));
 
         // themes can bring a font; the config wins over it; the font switcher
         fs::write(d.join(".config/guion/themes/typed"), "background = #000\nfont = Nope\nfont-size = 20\n").unwrap();

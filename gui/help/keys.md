@@ -48,6 +48,7 @@
 
     MOD-+  -  0       text size
     MOD-T             try themes  (type, arrows, Enter)
+                      Tab: color or monochrome
     Shift-MOD-T       try fonts
     MOD-,             settings: theme, colors, font
     F1                this page
