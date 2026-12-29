@@ -1,3 +1,5 @@
+<img src="docs/icon.png" width="128" alt="Guion's icon: an orange pixel cat peeking over a script page">
+
 # guion
 
 A small, monochrome screenplay editor. *Guion* is Spanish for screenplay.
