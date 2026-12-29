@@ -23,8 +23,11 @@ Dialogue briefly quoted from *The Godfather* (1972), *El espíritu de la colmena
 
 ## Install
 
-    brew install micro uv
+    brew install micro
     ./install.sh
+
+PDF export uses the app below if it is installed; without it, `brew install uv`
+too.
 
 This symlinks `micro/` into `~/.config/micro` and `bin/guion-term` into
 `~/.local/bin`, so edits here are live. The launcher needs macOS, Ghostty and
@@ -47,7 +50,8 @@ On a Mac, `gui/mac/bundle.sh` builds Guion.app and installs it in
 
 `F1` shows the keys (`Ctrl` instead of `Cmd` on Linux). `Cmd-T` switches
 themes and `Shift-Cmd-T` fonts, with a live preview. `Cmd-P` is the outline:
-type to filter the sections and scenes, Enter to go there. `Cmd-,` opens the settings
+type to filter the sections and scenes, Enter to go there. `Cmd-E` makes a PDF
+next to the script; `guion --pdf kettle.fountain` does the same without a window. `Cmd-,` opens the settings
 (on a Mac everything is in the menu bar too),
 `~/.config/guion/config`:
 
@@ -64,7 +68,7 @@ lists and links with the theme's accents. The prose stays in the text color.
 `night` and `day` are made for it.
 
 Themes are files in `~/.config/guion/themes`, and Ghostty themes work as they
-are. `guion --list-themes` lists what is available. PDF export is only in the micro version for now.
+are. `guion --list-themes` lists what is available.
 
     cd gui && cargo test       # rules, painting, files, app
     gui/tests/micro.sh         # the same key scripts, replayed in micro

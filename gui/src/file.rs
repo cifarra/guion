@@ -54,9 +54,8 @@ pub fn load(path: &Path) -> io::Result<Loaded> {
     Ok(Loaded { text: text.replace("\r\n", "\n"), crlf, stamp })
 }
 
-/// Write to a new file beside the target, then rename over it.
+/// Save a script or note.
 pub fn save(path: &Path, text: &str, crlf: bool) -> io::Result<Stamp> {
-    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()); // keep symlinks
     let mut text = text.to_string();
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
@@ -64,6 +63,12 @@ pub fn save(path: &Path, text: &str, crlf: bool) -> io::Result<Stamp> {
     if crlf {
         text = text.replace('\n', "\r\n");
     }
+    replace(path, text.as_bytes())
+}
+
+/// Write to a new file beside the target, then rename over it.
+pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<Stamp> {
+    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()); // keep symlinks
     let old = fs::metadata(&path).ok();
     if old.as_ref().is_some_and(|m| m.permissions().readonly()) {
         return Err(err("file is read-only"));
@@ -77,7 +82,7 @@ pub fn save(path: &Path, text: &str, crlf: bool) -> io::Result<Stamp> {
                 if let Some(m) = old {
                     f.set_permissions(m.permissions())?;
                 }
-                f.write_all(text.as_bytes())?;
+                f.write_all(bytes)?;
                 f.sync_all()?;
                 fs::rename(&tmp, &path)
             })();
@@ -88,7 +93,7 @@ pub fn save(path: &Path, text: &str, crlf: bool) -> io::Result<Stamp> {
         }
         // may write the file but not its folder
         Err(e) if e.kind() == io::ErrorKind::PermissionDenied && old.is_some() => {
-            fs::write(&path, text)?
+            fs::write(&path, bytes)?
         }
         Err(e) => return Err(e),
     }
@@ -158,7 +163,8 @@ pub fn complete(typed: &str, base: &Path) -> Option<String> {
             if e.path().is_dir() {
                 n.push('/');
             }
-            (n.starts_with(part) && (part.starts_with('.') || !n.starts_with('.'))).then_some(n)
+            // exports sit next to their scripts, and cannot be opened
+            (!n.ends_with(".pdf") && n.starts_with(part) && (part.starts_with('.') || !n.starts_with('.'))).then_some(n)
         })
         .collect();
     names.sort();

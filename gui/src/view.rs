@@ -2,12 +2,11 @@
 use crate::editor::{indent, WIDTH};
 use crate::font::{Fonts, Glyph, BOLD, BOLD_ITALIC, ITALIC, REGULAR};
 use crate::md;
+use crate::pages::{starts, LINES};
 use crate::style::{mix, styles, Element, Style, Theme};
 use crate::text::{len, pos, Buffer, Pos, Syntax};
 use std::collections::HashMap;
 use std::rc::Rc;
-
-const PAGE: usize = 55; // lines per page
 
 /// One line on screen: chars start..end of `line`, shifted right by `pad`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -75,6 +74,7 @@ pub struct View {
     cols: usize,
     rows: Vec<Row>,
     styles: Vec<Vec<Style>>,
+    pages: Vec<usize>, // the line each one starts on
     rev: Option<(u64, Syntax)>,
     pub scroll: f32,
     goal: Option<usize>,
@@ -96,6 +96,7 @@ impl View {
             cols: WIDTH,
             rows: vec![],
             styles: vec![],
+            pages: vec![],
             rev: None,
             scroll: 0.0,
             goal: None,
@@ -138,6 +139,7 @@ impl View {
         if self.rev != Some((b.rev, b.syntax)) {
             self.rows = wrap(b.lines(), self.cols, if b.syntax == Syntax::Markdown { md::hang } else { indent });
             self.styles = styles(b, &self.theme);
+            self.pages = if b.syntax == Syntax::Fountain { starts(b.lines()) } else { vec![] };
             self.rev = Some((b.rev, b.syntax));
         }
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
@@ -228,8 +230,12 @@ impl View {
         (x as i32, (self.top() + i * self.ch) as i32 - self.scroll as i32)
     }
 
+    /// The page the cursor is on and how many there are, as in the PDF.
     pub fn pages(&self, p: Pos) -> (usize, usize) {
-        (self.row_of(p) / PAGE + 1, self.rows.len().div_ceil(PAGE).max(1))
+        if !self.pages.is_empty() {
+            return (self.pages.partition_point(|&y| y <= p.y).max(1), self.pages.len());
+        }
+        (self.row_of(p) / LINES + 1, self.rows.len().div_ceil(LINES).max(1))
     }
 
     // painting

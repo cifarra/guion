@@ -6,6 +6,8 @@ use guion::config::{self, Config};
 use guion::editor::{sp, Editor, WIDTH};
 use guion::file::{self, Stamp};
 use guion::font::{Fonts, Library};
+use guion::script;
+use guion::pdf;
 use guion::style::{is_dark, Theme as Colors};
 use guion::text::{pos, Buffer, Pos, Syntax};
 use guion::view::{Bar, View};
@@ -30,6 +32,7 @@ enum Then {
     Stay,
     Quit,
     New,
+    Export,
     Open(PathBuf),
 }
 
@@ -37,6 +40,7 @@ enum Prompt {
     Open(String),
     SaveAs(String, Then),
     Replace(PathBuf, Then), // overwrite an existing or changed file?
+    Pdf(PathBuf),           // overwrite a PDF from elsewhere?
     Unsaved(Then),
     Find(String, Pos),
     Pick(Box<Picker>),
@@ -139,7 +143,14 @@ fn main() {
     let arg = args.next();
     match arg.as_ref().and_then(|a| a.to_str()) {
         Some("--version" | "-V") => return println!("guion {}", env!("CARGO_PKG_VERSION")),
-        Some("--help" | "-h") => return println!("usage: guion [file]\n       guion --list-themes"),
+        Some("--help" | "-h") => return println!("usage: guion [file]\n       guion --pdf file [to.pdf]\n       guion --list-themes"),
+        Some("--pdf") => std::process::exit(match export(args.next(), args.next()) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("guion: {e}");
+                1
+            }
+        }),
         Some("--list-themes") => return config::theme_names().iter().for_each(|n| println!("{n}")),
         _ => {}
     }
@@ -177,6 +188,30 @@ fn main() {
         eprintln!("guion: {e}");
         std::process::exit(1);
     }
+}
+
+/// `guion --pdf`: like the shortcut, but without a window.
+fn export(from: Option<std::ffi::OsString>, to: Option<std::ffi::OsString>) -> std::io::Result<()> {
+    let from = from.ok_or_else(|| std::io::Error::other("which file?"))?;
+    let from = file::resolve(&from.to_string_lossy(), &base(None));
+    if file::stamp(&from).is_none() {
+        return Err(std::io::Error::other(format!("no file {}", from.display())));
+    }
+    let to = to.map_or_else(|| from.with_extension("pdf"), |t| base(None).join(t));
+    if to == from || !ours(&to) {
+        return Err(std::io::Error::other(format!("{} is not from Guion, not replacing it", name(&to))));
+    }
+    let (bytes, _, missing) = pdf::pdf(&script::parse(Buffer::new(&file::load(&from)?.text).lines()));
+    file::replace(&to, &bytes)?;
+    if missing > 0 {
+        eprintln!("guion: {missing} letters not in the font");
+    }
+    Ok(())
+}
+
+/// Nothing there yet, or a PDF made here.
+fn ours(p: &Path) -> bool {
+    file::stamp(p).is_none() || std::fs::read(p).is_ok_and(|b| pdf::is_ours(&b))
 }
 
 /// Folder that typed paths are relative to.
@@ -295,7 +330,43 @@ impl App {
             Then::Stay => {}
             Then::Quit => self.quit = true,
             Then::New => self.new_script(),
+            Then::Export => self.export(),
             Then::Open(p) => self.open(&p),
+        }
+    }
+    /// Make a PDF next to the script, asking first if another one is there.
+    fn export(&mut self) {
+        let Some(p) = &self.path else { return self.save(Then::Export) };
+        let to = p.with_extension("pdf");
+        if to == *p {
+            self.msg = "the script itself is called .pdf".into();
+        } else if ours(&to) {
+            self.write_pdf(&to);
+        } else {
+            self.prompt = Some(Prompt::Pdf(to));
+        }
+    }
+    fn write_pdf(&mut self, to: &Path) {
+        let (bytes, n, missing) = pdf::pdf(&script::parse(self.ed.buf.lines()));
+        if let Err(e) = file::replace(to, &bytes) {
+            self.msg = format!("no PDF: {e}");
+            return;
+        }
+        self.msg = format!("{}, {n} page{}", name(to), if n == 1 { "" } else { "s" });
+        if missing > 0 {
+            self.msg += &format!(", {missing} letters not in the font");
+        }
+        self.show(&[], to);
+    }
+    /// Open a file in the system's app for it.
+    fn show(&mut self, args: &[&str], p: &Path) {
+        if cfg!(test) {
+            return;
+        }
+        let cmd = if MAC { "/usr/bin/open" } else { "xdg-open" };
+        match std::process::Command::new(cmd).args(args).arg(p).spawn() {
+            Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+            Err(e) => self.msg = format!("cannot open {}: {e}", name(p)),
         }
     }
     fn recovery(&self) -> Option<PathBuf> {
@@ -496,10 +567,8 @@ impl App {
     }
     /// Open the config file in the system's text editor.
     fn settings(&mut self) {
-        let (cmd, args): (&str, &[&str]) = if MAC { ("/usr/bin/open", &["-t"]) } else { ("xdg-open", &[]) };
-        let run = config::ensure().and_then(|p| std::process::Command::new(cmd).args(args).arg(p).spawn());
-        match run {
-            Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+        match config::ensure() {
+            Ok(p) => self.show(if MAC { &["-t"] } else { &[] }, &p),
             Err(e) => self.msg = format!("settings: {e}"),
         }
     }
@@ -530,6 +599,7 @@ impl App {
                 ("changed on disk. overwrite? y/n ".into(), true)
             }
             Some(Prompt::Replace(p, _)) => (format!("{} exists. overwrite? y/n ", name(p)), true),
+            Some(Prompt::Pdf(p)) => (format!("{} is not from Guion. overwrite? y/n ", name(p)), true),
             Some(Prompt::Unsaved(_)) => ("unsaved changes: s save, d discard, esc cancel ".into(), true),
             Some(Prompt::Pick(p)) => (format!("{}: {}", if p.font { "font" } else { "theme" }, p.typed), true),
             Some(Prompt::Jump(o)) => (format!("go to: {}", o.typed), true),
@@ -709,6 +779,14 @@ impl App {
                 }
                 return;
             }
+            Prompt::Pdf(to) => {
+                match text.map(str::to_lowercase).as_deref() {
+                    Some("y") => self.write_pdf(&to.clone()),
+                    Some("n") => {}
+                    _ => self.prompt = Some(p),
+                }
+                return;
+            }
             Prompt::Open(s) | Prompt::SaveAs(s, _) if *key == Key::Named(NamedKey::Tab) => {
                 if let Some(full) = file::complete(s, &dir) {
                     *s = full;
@@ -795,9 +873,10 @@ impl App {
                 self.ed.buf.anchor = Some(Pos::default());
                 self.ed.buf.cur = self.ed.buf.end();
             }
-            "r" | "l" if self.ed.buf.syntax == Syntax::Markdown => self.msg = "only for scripts".into(),
+            "r" | "l" | "e" if self.ed.buf.syntax == Syntax::Markdown => self.msg = "only for scripts".into(),
             "r" => self.ed.reflow(),
             "l" => self.ed.format(),
+            "e" => self.export(),
             _ => {}
         }
     }
@@ -1228,6 +1307,33 @@ mod tests {
         assert_eq!(b.body(), "INT. A - DAY\n\nRain falls. Rain stops.\n");
         b.write_recovery(); // clean again, so the backup goes
         assert!(!b.recovery().unwrap().exists());
+
+        // a PDF beside the script; one from elsewhere is not lost silently
+        let pdf = d.join("one.pdf");
+        fs::write(&pdf, "%PDF someone else's").unwrap();
+        a.cmd("e", false);
+        assert!(matches!(a.prompt, Some(Prompt::Pdf(_))));
+        a.text("n");
+        assert_eq!(fs::read(&pdf).unwrap(), b"%PDF someone else's");
+        a.cmd("e", false);
+        a.text("y");
+        assert_eq!(a.msg, "one.pdf, 1 page");
+        assert!(guion::pdf::is_ours(&fs::read(&pdf).unwrap()));
+        a.cmd("e", false);
+        assert!(a.prompt.is_none());
+        fs::remove_file(&pdf).unwrap();
+        assert!(a.ed.buf.dirty()); // exporting does not save
+        let mut c = App::new(); // no name yet: save first
+        c.view.resize(900, 700, 16.0, 1.5);
+        c.new_script();
+        c.text("Rain.");
+        c.cmd("e", false);
+        c.text("~/two");
+        c.named(Enter);
+        assert!(d.join("two.fountain").exists() && d.join("two.pdf").exists());
+        c.ed.buf.syntax = Syntax::Markdown;
+        c.cmd("e", false);
+        assert_eq!(c.msg, "only for scripts");
 
         // someone else changed the file: ask before overwriting
         fs::write(&one, "from elsewhere, longer than it was before").unwrap();

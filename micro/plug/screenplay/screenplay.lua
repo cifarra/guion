@@ -436,11 +436,13 @@ function pdf(bp)
     shell.JobSpawn("/bin/sh", { "-c",
         -- paths are arguments, never part of the command; neutral cwd, private
         -- temp file, and dependencies frozen at a date
-        'PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"; cd / && t=$(mktemp) || exit 1; ' ..
-        'trap \'rm -f "$t"\' EXIT; ' ..
-        -- screenplain only knows @names at the margin
+        'PATH="$HOME/.cargo/bin:$HOME/.local/bin:/opt/homebrew/bin:$PATH"; ' ..
+        'cd / && d=$(mktemp -d) || exit 1; t=$d/pdf; trap \'rm -rf "$d"\' EXIT; ' ..
+        -- the app does it better; without it, screenplain, which only knows
+        -- @names at the margin
+        'if command -v guion >/dev/null; then guion --pdf "$1" "$t"; else ' ..
         'sed "s/^ *@/@/" "$1" | uvx -q --exclude-newer 2026-12-27T00:00:00Z ' ..
-        '--from screenplain==0.12.0 screenplain --format pdf > "$t" ' ..
+        '--from screenplain==0.12.0 screenplain --format pdf > "$t"; fi ' ..
         '&& mv -f "$t" "$2" && ${GUION_OPEN:-open} "$2"',
         "sh", src, dst }, nil, nil, pdfdone)
     return true

@@ -60,7 +60,7 @@ pub fn show() -> Result<Menu> {
     fill(&app, &[("", ""), ("Quit Guion", "q")])?;
 
     let file = Submenu::new("File", true);
-    fill(&file, &[("New", "n"), ("Open…", "o"), ("", ""), ("Close", "w"), ("Save", "s"), ("Save As…", "S")])?;
+    fill(&file, &[("New", "n"), ("Open…", "o"), ("", ""), ("Close", "w"), ("Save", "s"), ("Save As…", "S"), ("", ""), ("Export PDF", "e")])?;
 
     let edit = Submenu::new("Edit", true);
     fill(&edit, &[

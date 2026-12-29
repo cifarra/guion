@@ -60,7 +60,7 @@
 
 ## Good to know
 
-    ~la la                    lyric: never re-wrapped here;
-                              the PDF shows the ~
+    ~la la                    lyric: never re-wrapped here,
+                              in italics in the PDF
 
   Full spec: fountain.io/syntax

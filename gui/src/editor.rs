@@ -32,7 +32,7 @@ pub fn blank(s: &str) -> bool {
 pub fn indent(s: &str) -> usize {
     s.bytes().take_while(|&b| b == b' ').count()
 }
-fn is_upper(s: &str) -> bool {
+pub fn is_upper(s: &str) -> bool {
     let u = s.to_uppercase();
     u == s && u != s.to_lowercase()
 }

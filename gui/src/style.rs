@@ -279,6 +279,32 @@ fn element(l: &str) -> (Element, bool) {
     }
 }
 
+/// Reads emphasis apart from any theme, for print.
+pub struct Marks(Theme);
+
+impl Marks {
+    pub fn new() -> Marks {
+        let mut t = Theme::new(0, 0);
+        *t.of_mut(Element::Markup) = plain(u32::MAX);
+        *t.of_mut(Element::Strong) = Style { bold: true, ..plain(0) };
+        *t.of_mut(Element::Emphasis) = plain(0);
+        Marks(t)
+    }
+    /// 1 bold, 2 italic, 4 underlined, added up; nothing for the marks.
+    pub fn read(&self, c: &[char]) -> Vec<Option<u8>> {
+        let mut st = vec![plain(0); c.len()];
+        emphasis(c, 0, &mut st, &self.0, false);
+        let look = |s: &Style| s.bold as u8 | (s.italic as u8) << 1 | (s.under as u8) << 2;
+        st.iter().map(|s| (s.fg != u32::MAX).then(|| look(s))).collect()
+    }
+}
+
+impl Default for Marks {
+    fn default() -> Self {
+        Marks::new()
+    }
+}
+
 /// In Markdown _ is another *, but not inside words.
 pub fn emphasis(c: &[char], from: usize, st: &mut [Style], theme: &Theme, md: bool) {
     let word = |i: usize| c.get(i).is_some_and(|k| k.is_alphanumeric());

@@ -162,12 +162,26 @@ impl Library {
     }
 }
 
+/// The files of the built-in font, by face.
+pub const PLEX: [&[u8]; 4] = [
+    include_bytes!("../fonts/IBMPlexMono-Regular.ttf"),
+    include_bytes!("../fonts/IBMPlexMono-Bold.ttf"),
+    include_bytes!("../fonts/IBMPlexMono-Italic.ttf"),
+    include_bytes!("../fonts/IBMPlexMono-BoldItalic.ttf"),
+];
+
 fn plex() -> [Face; 4] {
-    let face = |b| Face::new(Data::Static(b), 0, vec![]).expect("built-in font");
-    [
-        face(include_bytes!("../fonts/IBMPlexMono-Regular.ttf")),
-        face(include_bytes!("../fonts/IBMPlexMono-Bold.ttf")),
-        face(include_bytes!("../fonts/IBMPlexMono-Italic.ttf")),
-        face(include_bytes!("../fonts/IBMPlexMono-BoldItalic.ttf")),
-    ]
+    PLEX.map(|b| Face::new(Data::Static(b), 0, vec![]).expect("built-in font"))
+}
+
+/// Glyph number of a character in the built-in font, 0 if it has none.
+pub fn plex_glyph(face: usize, c: char) -> u16 {
+    FontRef::from_index(PLEX[face], 0).map_or(0, |f| f.charmap().map(c))
+}
+
+/// Ascent, descent and capital height, in thousandths of the size.
+pub fn plex_metrics(face: usize) -> (i32, i32, i32) {
+    let Some(f) = FontRef::from_index(PLEX[face], 0) else { return (1000, -250, 700) };
+    let m = f.metrics(&[]).scale(1000.0);
+    (m.ascent as i32, -m.descent as i32, m.cap_height as i32)
 }
