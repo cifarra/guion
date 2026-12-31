@@ -13,32 +13,11 @@ id=io.github.cifarra.guion
 if [ -e "$app" ] && [ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist" 2>/dev/null)" != $id ]; then
 	echo "$app is a different app, not replacing it" >&2; exit 1
 fi
-cargo build --release --locked
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-
+MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --release --locked
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 new=$tmp/Guion.app
-mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources"
-cp "${CARGO_TARGET_DIR:-target}/release/guion" "$new/Contents/MacOS/guion"
-cp mac/Guion.icns "$new/Contents/Resources/"
-cat >"$new/Contents/Info.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-	<key>CFBundleName</key><string>Guion</string>
-	<key>CFBundleIdentifier</key><string>$id</string>
-	<key>CFBundleExecutable</key><string>guion</string>
-	<key>CFBundleIconFile</key><string>Guion</string>
-	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>$version</string>
-	<key>CFBundleVersion</key><string>$version</string>
-	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
-	<key>LSMinimumSystemVersion</key><string>11.0</string>
-	<key>NSHighResolutionCapable</key><true/>
-</dict></plist>
-EOF
-plutil -lint -s "$new/Contents/Info.plist"
+mac/make.sh "${CARGO_TARGET_DIR:-target}/release/guion" "$new"
 
 who=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)
 if [ -n "$who" ]; then

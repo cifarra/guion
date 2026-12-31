@@ -32,6 +32,21 @@ fn saving() {
     fs::set_permissions(&f, fs::Permissions::from_mode(0o440)).unwrap();
     assert!(save(&f, "x", false).is_err());
 
+    // a file in a folder that is off limits is written in place, and the
+    // backup made for that is gone again
+    let shut = d.join("shut");
+    fs::create_dir(&shut).unwrap();
+    let g = shut.join("g.fountain");
+    fs::write(&g, "a long first version").unwrap();
+    std::env::set_var("HOME", d.join("home"));
+    std::env::remove_var("XDG_STATE_HOME");
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o555)).unwrap();
+    assert_eq!(save(&g, "short", false).unwrap(), stamp(&g));
+    assert_eq!(fs::read_to_string(&g).unwrap(), "short\n");
+    assert!(recovery(Some(&g)).unwrap().parent().unwrap().exists() && !recovery(Some(&g)).unwrap().exists());
+    assert!(save(&shut.join("new"), "x", false).is_err());
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o755)).unwrap();
+
     // recovery files are private
     let r = d.join("state/r.fountain");
     write_recovery(&r, "secret").unwrap();

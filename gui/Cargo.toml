@@ -20,6 +20,7 @@ arboard = { version = "3.7.0", default-features = false, features = ["wayland-da
 
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = { version = "0.19.3", default-features = false }
+guion-mac = { path = "mac/native" }
 
 [profile.release]
 opt-level = 3

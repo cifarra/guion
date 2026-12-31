@@ -63,11 +63,15 @@ pub fn save(path: &Path, text: &str, crlf: bool) -> io::Result<Stamp> {
     if crlf {
         text = text.replace('\n', "\r\n");
     }
-    replace(path, text.as_bytes())
+    put(path, text.as_bytes(), Some(&text))
 }
 
 /// Write to a new file beside the target, then rename over it.
 pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<Stamp> {
+    put(path, bytes, None)
+}
+
+fn put(path: &Path, bytes: &[u8], text: Option<&str>) -> io::Result<Stamp> {
     let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()); // keep symlinks
     let old = fs::metadata(&path).ok();
     if old.as_ref().is_some_and(|m| m.permissions().readonly()) {
@@ -91,13 +95,24 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<Stamp> {
             }
             done?;
         }
-        // may write the file but not its folder
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied && old.is_some() => {
-            fs::write(&path, bytes)?
+        // May write the file but not beside it, as in the Mac's sandbox. If
+        // this is cut short, the next start finds the text in the backup.
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+            let backup = recovery(Some(&path)).zip(text).filter(|(r, t)| write_recovery(r, t).is_ok());
+            write_over(&path, bytes)?;
+            if let Some((r, _)) = backup {
+                let _ = fs::remove_file(r);
+            }
         }
         Err(e) => return Err(e),
     }
     Ok(stamp(&path))
+}
+
+fn write_over(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut f = fs::File::create(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()
 }
 
 /// Where unsaved work for `path` is kept.

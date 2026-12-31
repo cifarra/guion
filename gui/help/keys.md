@@ -39,8 +39,8 @@
 ## Files
 
     MOD-S             save        (Shift: save as)
-    MOD-O             open        (Tab completes the path)
-    MOD-E             export a PDF next to the script
+    MOD-O             open        (Tab completes a path)
+    MOD-E             export a PDF
     MOD-N             new
     MOD-Q             quit
     drop a file on the window to open it

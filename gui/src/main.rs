@@ -36,7 +36,16 @@ enum Then {
     Open(PathBuf),
 }
 
+/// What a file window was opened for.
+enum Want {
+    Open,
+    Save(Then),
+    Pdf,
+}
+
 enum Prompt {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Panel(Want), // the system's file window is up
     Open(String),
     SaveAs(String, Then),
     Replace(PathBuf, Then), // overwrite an existing or changed file?
@@ -135,6 +144,9 @@ struct App {
     clip: Option<arboard::Clipboard>,
     recover_at: Option<Instant>,
     recovered_rev: u64,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    panels: bool,    // ask for files in the system's own windows
+    sandboxed: bool, // may only touch files picked there
     quit: bool,
 }
 
@@ -180,7 +192,14 @@ fn main() {
     }
     let run = b.build().and_then(|l| {
         #[cfg(target_os = "macos")]
-        menu::wake(l.create_proxy());
+        {
+            menu::wake(l.create_proxy());
+            let p = l.create_proxy();
+            guion_mac::listen(move || {
+                let _ = p.send_event(());
+            });
+            (app.panels, app.sandboxed) = (true, guion_mac::sandboxed());
+        }
         l.run_app(&mut app)
     });
     if let Err(e) = run {
@@ -255,6 +274,8 @@ impl App {
             clip: None,
             recover_at: None,
             recovered_rev: 0,
+            panels: false,
+            sandboxed: false,
             quit: false,
         }
     }
@@ -295,11 +316,50 @@ impl App {
     }
     fn save(&mut self, then: Then) {
         match self.path.clone() {
-            None => {
-                self.prompt = Some(Prompt::SaveAs(String::new(), then));
-            }
+            None => self.ask(Want::Save(then)),
             Some(p) if file::stamp(&p) != self.stamp => self.prompt = Some(Prompt::Replace(p, then)),
             Some(p) => self.write(p, then),
+        }
+    }
+    /// Ask for a file, in the system's window if there is one.
+    fn ask(&mut self, want: Want) {
+        #[cfg(target_os = "macos")]
+        if self.panels {
+            let folder = self.path.as_deref().and_then(Path::parent);
+            let md = self.ed.buf.syntax == Syntax::Markdown;
+            let first = if md { "md" } else { "fountain" };
+            let mut file = self.path.clone().unwrap_or_else(|| Path::new("Untitled").with_extension(first));
+            let up = match want {
+                Want::Open => guion_mac::open(folder),
+                Want::Save(_) => {
+                    let own = file.extension().map(|e| e.to_string_lossy().into_owned());
+                    let own = own.as_deref().unwrap_or(first);
+                    guion_mac::save(folder, &name(&file), &[own, "fountain", "md", "markdown", "txt"])
+                }
+                Want::Pdf => {
+                    file.set_extension("pdf");
+                    guion_mac::save(folder, &name(&file), &["pdf"])
+                }
+            };
+            if up {
+                self.prompt = Some(Prompt::Panel(want));
+                return;
+            }
+        }
+        self.prompt = match want {
+            Want::Open => Some(Prompt::Open(String::new())),
+            Want::Save(then) => Some(Prompt::SaveAs(String::new(), then)),
+            Want::Pdf => None,
+        };
+    }
+    /// The file window closed. It has already asked about overwriting.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn picked(&mut self, file: Option<PathBuf>) {
+        let (Some(Prompt::Panel(want)), Some(p)) = (self.prompt.take(), file) else { return };
+        match want {
+            Want::Open => self.leave(Then::Open(p)),
+            Want::Save(then) => self.write(p, then),
+            Want::Pdf => self.write_pdf(&p),
         }
     }
     fn write(&mut self, p: PathBuf, then: Then) {
@@ -336,6 +396,9 @@ impl App {
     }
     /// Make a PDF next to the script, asking first if another one is there.
     fn export(&mut self) {
+        if self.sandboxed {
+            return self.ask(Want::Pdf);
+        }
         let Some(p) = &self.path else { return self.save(Then::Export) };
         let to = p.with_extension("pdf");
         if to == *p {
@@ -356,17 +419,21 @@ impl App {
         if missing > 0 {
             self.msg += &format!(", {missing} letters not in the font");
         }
-        self.show(&[], to);
+        self.show(to, false);
     }
-    /// Open a file in the system's app for it.
-    fn show(&mut self, args: &[&str], p: &Path) {
+    /// Open a file in the system's app for it, or in the text editor.
+    fn show(&mut self, p: &Path, as_text: bool) {
         if cfg!(test) {
             return;
         }
-        let cmd = if MAC { "/usr/bin/open" } else { "xdg-open" };
-        match std::process::Command::new(cmd).args(args).arg(p).spawn() {
+        #[cfg(target_os = "macos")]
+        if !guion_mac::show(p, as_text) {
+            self.msg = format!("cannot open {}", name(p));
+        }
+        #[cfg(not(target_os = "macos"))]
+        match std::process::Command::new("xdg-open").arg(p).spawn() {
             Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
-            Err(e) => self.msg = format!("cannot open {}: {e}", name(p)),
+            Err(e) => self.msg = format!("cannot open {}{}: {e}", name(p), if as_text { " as text" } else { "" }),
         }
     }
     fn recovery(&self) -> Option<PathBuf> {
@@ -568,7 +635,7 @@ impl App {
     /// Open the config file in the system's text editor.
     fn settings(&mut self) {
         match config::ensure() {
-            Ok(p) => self.show(if MAC { &["-t"] } else { &[] }, &p),
+            Ok(p) => self.show(&p, true),
             Err(e) => self.msg = format!("settings: {e}"),
         }
     }
@@ -592,6 +659,7 @@ impl App {
         let file = self.path.as_deref().map_or("untitled".into(), name);
         let star = if self.ed.buf.dirty() { " +" } else { "" };
         let (left, prompt) = match &self.prompt {
+            Some(Prompt::Panel(_)) => (self.msg.clone(), false),
             Some(Prompt::Open(s)) => (format!("open: {s}"), true),
             Some(Prompt::SaveAs(s, _)) => (format!("save as: {s}"), true),
             Some(Prompt::Find(s, _)) => (format!("find: {s}"), true),
@@ -770,7 +838,7 @@ impl App {
                 }
                 return;
             }
-            Prompt::Pick(_) | Prompt::Jump(_) => return, // handled above
+            Prompt::Pick(_) | Prompt::Jump(_) | Prompt::Panel(_) => return, // handled above
             Prompt::Replace(path, then) => {
                 match text.map(str::to_lowercase).as_deref() {
                     Some("y") => self.write(path.clone(), then.clone()),
@@ -845,11 +913,9 @@ impl App {
             return;
         }
         match c {
-            "s" if shift => {
-                self.prompt = Some(Prompt::SaveAs(String::new(), Then::Stay));
-            }
+            "s" if shift => self.ask(Want::Save(Then::Stay)),
             "s" => self.save(Then::Stay),
-            "o" => self.prompt = Some(Prompt::Open(String::new())),
+            "o" => self.ask(Want::Open),
             "t" => self.pick(shift),
             "p" => self.outline(),
             "n" => self.leave(Then::New),
@@ -897,6 +963,9 @@ impl App {
     }
 
     fn key(&mut self, key: &Key, typed: Option<&str>) {
+        if matches!(self.prompt, Some(Prompt::Panel(_))) {
+            return;
+        }
         let m = self.mods;
         let (shift, alt) = (m.shift_key(), m.alt_key());
         let main = if MAC { m.super_key() } else { m.control_key() };
@@ -1007,6 +1076,10 @@ impl App {
     /// capital with Shift-Cmd, or the name of another key.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn chosen(&mut self, id: &str) {
+        #[cfg(target_os = "macos")]
+        if matches!(self.prompt, Some(Prompt::Panel(_))) {
+            return guion_mac::edit(id);
+        }
         let main = if MAC { ModifiersState::SUPER } else { ModifiersState::CONTROL };
         let (mods, key) = match id {
             "F1" => (ModifiersState::empty(), Key::Named(NamedKey::F1)),
@@ -1024,17 +1097,36 @@ impl App {
         self.mods = held;
     }
 
+    /// A file dropped on the window or opened from the Finder.
+    fn visit(&mut self, p: PathBuf) {
+        self.cancel_prompt();
+        self.help = None;
+        if self.path.as_ref() != Some(&p) {
+            self.leave(Then::Open(p));
+        }
+    }
+
     /// Keys typed after a menu shortcut can arrive before its wake-up call, so
     /// every event looks here first.
     fn menu_first(&mut self) {
         #[cfg(target_os = "macos")]
-        for id in menu::take() {
-            self.chosen(&id);
+        {
+            for id in menu::take() {
+                self.chosen(&id);
+            }
+            if let Some(file) = guion_mac::picked() {
+                self.picked(file);
+            }
+            if !matches!(self.prompt, Some(Prompt::Panel(_))) {
+                if let Some(p) = guion_mac::opened().pop() {
+                    self.visit(p);
+                }
+            }
         }
     }
 
     fn press(&mut self) {
-        if self.help.is_some() || matches!(self.prompt, Some(Prompt::Unsaved(_) | Prompt::Replace(..))) {
+        if self.help.is_some() || matches!(self.prompt, Some(Prompt::Unsaved(_) | Prompt::Replace(..) | Prompt::Panel(_))) {
             return;
         }
         if let Some(Prompt::Jump(o)) = &mut self.prompt {
@@ -1147,7 +1239,9 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, ev: WindowEvent) {
         self.menu_first();
         let mut redraw = true;
+        let busy = matches!(self.prompt, Some(Prompt::Panel(_)));
         match ev {
+            WindowEvent::CloseRequested | WindowEvent::DroppedFile(_) | WindowEvent::Ime(_) if busy => {}
             WindowEvent::RedrawRequested => {
                 self.draw();
                 redraw = false;
@@ -1175,10 +1269,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::Focused(true) => self.configure(),
             WindowEvent::ThemeChanged(_) => self.recolor(),
-            WindowEvent::DroppedFile(p) => {
-                self.help = None;
-                self.leave(Then::Open(p));
-            }
+            WindowEvent::DroppedFile(p) => self.visit(p),
             WindowEvent::MouseWheel { delta, .. } => {
                 let (view, buf) = match (&mut self.help, &mut self.prompt) {
                     (Some((_, b, v)), _) => (v, &*b),
@@ -1334,6 +1425,38 @@ mod tests {
         c.ed.buf.syntax = Syntax::Markdown;
         c.cmd("e", false);
         assert_eq!(c.msg, "only for scripts");
+
+        // the system's file window: what was picked is used as is
+        let three = d.join("three.md");
+        let mut p = App::new();
+        p.view.resize(900, 700, 16.0, 1.5);
+        p.new_script();
+        p.text("Rain.");
+        p.prompt = Some(Prompt::Panel(Want::Save(Then::New)));
+        p.text("typed behind it");
+        p.cmd("q", false);
+        assert_eq!(p.body(), "Rain.");
+        p.picked(None); // cancelled
+        assert!(p.prompt.is_none() && !three.exists() && !p.quit);
+        p.prompt = Some(Prompt::Panel(Want::Save(Then::Stay)));
+        p.picked(Some(three.clone()));
+        assert_eq!(fs::read_to_string(&three).unwrap(), "Rain.\n");
+        assert_eq!(p.ed.buf.syntax, Syntax::Markdown);
+        p.text("More.");
+        p.prompt = Some(Prompt::Panel(Want::Open));
+        p.picked(Some(one.clone()));
+        assert!(matches!(p.prompt, Some(Prompt::Unsaved(_))));
+        p.text("d");
+        assert_eq!(p.path.as_ref(), Some(&one));
+        p.prompt = Some(Prompt::Panel(Want::Pdf));
+        p.picked(Some(d.join("elsewhere.pdf")));
+        assert!(guion::pdf::is_ours(&fs::read(d.join("elsewhere.pdf")).unwrap()));
+        p.text("x");
+        p.visit(one.clone()); // already open: keep the changes
+        assert!(p.prompt.is_none() && p.ed.buf.dirty());
+        p.visit(three);
+        assert!(matches!(p.prompt, Some(Prompt::Unsaved(_))));
+        p.drop_recovery();
 
         // someone else changed the file: ask before overwriting
         fs::write(&one, "from elsewhere, longer than it was before").unwrap();

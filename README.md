@@ -48,14 +48,15 @@ sheet with the micro version.
     guion kettle
 
 On a Mac, `gui/mac/bundle.sh` builds Guion.app and installs it in
-/Applications.
+/Applications. There it uses the system's file windows and opens scripts from
+the Finder; on Linux you type the path.
 
 `F1` shows the keys (`Ctrl` instead of `Cmd` on Linux). `Cmd-T` switches
 themes and `Shift-Cmd-T` fonts, with a live preview. `Cmd-P` is the outline:
 type to filter the sections and scenes, Enter to go there. `Cmd-E` makes a PDF
-next to the script; `guion --pdf kettle.fountain` does the same without a window. `Cmd-,` opens the settings
-(on a Mac everything is in the menu bar too),
-`~/.config/guion/config`:
+next to the script; `guion --pdf kettle.fountain` does the same without a
+window. `Cmd-,` opens the settings (on a Mac everything is in the menu bar
+too), `~/.config/guion/config`:
 
     theme = light:paper,dark:mono
     font = Menlo
@@ -74,6 +75,12 @@ are. `guion --list-themes` lists what is available.
 
     cd gui && cargo test       # rules, painting, files, app
     gui/tests/micro.sh         # the same key scripts, replayed in micro
+
+`gui/mac/store/build.sh` makes the App Store version: the same code in Apple's
+sandbox, with a winit patched to leave out private Apple functions. It asks
+where to put PDFs, and keeps its settings in its own container.
+`gui/mac/store/try.sh` runs it through a day's work. Everything that calls
+macOS directly is in `gui/mac/native`, the only place with unsafe code.
 
 ## Use
 
