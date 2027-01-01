@@ -13,23 +13,25 @@ Scripts are plain text. The layout is real spaces, which Fountain ignores on
 everything but action, so the files open anywhere.
 
 <p align="center">
-  <img src="docs/godfather.png" width="620" alt="A scene from The Godfather in the default black theme">
+  <img src="docs/godfather.png" width="620" alt="A scene from The Godfather in the night theme, with amber headings and blue names">
 </p>
 <p align="center">
-  <img src="docs/colmena.png" width="49%" alt="A scene in Spanish from El espíritu de la colmena in the light paper theme">
-  <img src="docs/haine.png" width="49%" alt="A scene in French from La Haine in the Gruvbox Dark theme">
+  <img src="docs/colmena.png" width="49%" alt="A scene in Spanish from El espíritu de la colmena in the light day theme, with rust headings and blue names">
+  <img src="docs/haine.png" width="49%" alt="A scene in French from La Haine in the black and white mono theme">
 </p>
 
-<sub>Themes: `mono`, `paper`, and Ghostty's Gruvbox Dark with Monaspace Xenon.
+<sub>Themes: `night`, `day` and `mono`, the default.
 Dialogue briefly quoted from *The Godfather* (1972), *El espíritu de la colmena*
 (1973) and *La Haine* (1995); the descriptions are our own.</sub>
 
 ## Install
 
-There are no downloads yet, so you need [Rust](https://rustup.rs) 1.88 or newer.
+**Mac:** [download Guion.zip](https://github.com/cifarra/guion/releases/latest/download/Guion.zip),
+open it and move Guion to Applications. It needs macOS 12 or later and an Apple
+silicon Mac (M1 or newer), and is notarized by Apple.
 
-On a Mac (macOS 12 or later), this builds Guion.app and puts it in
-/Applications:
+**From source**, with [Rust](https://rustup.rs) 1.88 or newer. On a Mac this
+builds Guion.app and puts it in /Applications:
 
     gui/mac/bundle.sh
 
@@ -113,3 +115,12 @@ For Shift-Enter (a plain line break), Ghostty needs
 sandbox, with a winit patched to leave out private Apple functions. It asks
 where to put PDFs, and keeps its settings in its own container.
 `gui/mac/store/try.sh` runs it through a day's work.
+
+## License
+
+Guion is free software: you can use, study, share and change it under the
+[GNU General Public License](LICENSE), version 3 or later. Copyright (C)
+2026-2027 cifarra.
+
+IBM Plex Mono is under the [Open Font License](gui/fonts/OFL.txt). The Mac app
+carries the licenses of the libraries it uses, in `Contents/Resources`.

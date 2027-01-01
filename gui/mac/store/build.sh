@@ -19,11 +19,14 @@ cd "$(dirname "$0")/../.."
 here=$PWD
 [ -d /Applications/Xcode.app ] && export DEVELOPER_DIR=/Applications/Xcode.app
 export MACOSX_DEPLOYMENT_TARGET=12.0 CARGO_TARGET_DIR="$here/target/store"
+# keep the paths of this computer out of the program
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=~"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 mkdir "$tmp/gui"
 cp -R Cargo.toml Cargo.lock src help themes fonts mac "$tmp/gui/"
+cp ../LICENSE "$tmp/"
 mkdir "$tmp/micro"
 cp -R ../micro/help "$tmp/micro/"
 cargo fetch --locked --target aarch64-apple-darwin

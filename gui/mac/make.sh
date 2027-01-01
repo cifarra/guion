@@ -6,7 +6,8 @@ new=$2
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources"
 cp "$1" "$new/Contents/MacOS/guion"
-cp mac/Guion.icns "$new/Contents/Resources/"
+cp mac/Guion.icns ../LICENSE "$new/Contents/Resources/"
+python3 mac/licenses.py >"$new/Contents/Resources/Libraries.txt"
 cat >"$new/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

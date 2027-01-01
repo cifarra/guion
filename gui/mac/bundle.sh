@@ -13,11 +13,13 @@ id=io.github.cifarra.guion
 if [ -e "$app" ] && [ "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist" 2>/dev/null)" != $id ]; then
 	echo "$app is a different app, not replacing it" >&2; exit 1
 fi
+# keep the paths of this computer out of the program
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=~" CARGO_TARGET_DIR="$PWD/target/app"
 MACOSX_DEPLOYMENT_TARGET=12.0 cargo build --release --locked
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 new=$tmp/Guion.app
-mac/make.sh "${CARGO_TARGET_DIR:-target}/release/guion" "$new"
+mac/make.sh "$CARGO_TARGET_DIR/release/guion" "$new"
 
 who=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)
 if [ -n "$who" ]; then
