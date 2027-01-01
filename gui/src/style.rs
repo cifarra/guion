@@ -38,7 +38,7 @@ pub enum Element {
     List,
 }
 
-const NAMES: [(&str, Element); 19] = [
+pub const NAMES: [(&str, Element); 19] = [
     ("action", Element::Action),
     ("scene", Element::Scene),
     ("character", Element::Character),

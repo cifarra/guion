@@ -1,4 +1,5 @@
 # Guion settings. Changes apply when you go back to the Guion window.
+# A line starting with # is off: remove the # to use it.
 
 # mono, paper, amber, green, night, day, a file in themes/ next to this one,
 # or the name of any Ghostty theme if Ghostty is installed.
@@ -18,8 +19,8 @@ theme = mono
 # font-size = 16
 # line-height = 1.5
 
-# The cursor blinks while you write and rests when you do.
-# cursor-blink = off
+# on or off. It blinks while you write and rests when you do.
+cursor-blink = on
 
 # Any color of the theme can be changed here too, or in a theme file:
 # background, foreground, cursor-color, selection-background,

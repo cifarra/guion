@@ -665,7 +665,7 @@ impl App {
     }
     /// Open the config file in the system's text editor.
     fn settings(&mut self) {
-        match config::ensure() {
+        match config::complete() {
             Ok(p) => self.show(&p, true),
             Err(e) => self.msg = format!("settings: {e}"),
         }
@@ -1584,6 +1584,10 @@ mod tests {
         assert!(a.msg.is_empty());
         fs::write(&config, "theme = amber\n").unwrap();
         a.configure();
+        config::complete().unwrap(); // what Settings opens
+        let full = fs::read_to_string(&config).unwrap();
+        assert!(full.starts_with("theme = amber\n") && full.contains("\ncursor-blink = on\n"));
+        fs::write(&config, "theme = amber\n").unwrap();
         assert!(a.trouble.is_none() && a.config.dark.bg == 0x14100a);
         assert!(a.body() == "X" && a.ed.buf.dirty());
 

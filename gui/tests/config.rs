@@ -126,3 +126,28 @@ fn fonts() {
         }
     }
 }
+
+#[test]
+fn settings_are_all_listed() {
+    for k in ["theme", "color", "font", "font-size", "line-height", "cursor-blink", "background", "foreground", "cursor-color"]
+        .into_iter()
+        .chain(["selection-background", "selection-foreground", "accent-1", "accent-2", "accent-3", "accent-4"])
+        .chain(guion::style::NAMES.iter().map(|n| n.0))
+    {
+        assert!(TEMPLATE.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').any(|w| w == k), "{k}");
+    }
+    assert_eq!(fill(TEMPLATE), TEMPLATE);
+    assert_eq!(fill(""), TEMPLATE.split_once("\n\n").unwrap().1);
+
+    // an older file keeps its own lines, in order, and gains what is new
+    let old = "# mine\ntheme = day\n\nfont-family = Menlo\nline-height = 2\nscene = #ff0000\n";
+    let new = fill(old);
+    let mut rest = new.lines();
+    assert!(old.lines().all(|l| rest.any(|n| n == l)), "{new}");
+    assert!(new.contains("line-height = 2\n# font-size = 16\n") && new.contains("\n\n# on or off."), "{new}");
+    assert!(new.contains("# color = on\n") && new.contains("\ncursor-blink = on\n") && !new.contains("# note ="), "{new}");
+    assert_eq!(new.matches("theme = ").count(), 1);
+    assert_eq!(fill(&new), new);
+    assert!(fill("cursor-blink = off\n").starts_with("cursor-blink = off\n"));
+    assert_eq!(fill("cursor-blink = off\n").matches("cursor-blink").count(), 1);
+}

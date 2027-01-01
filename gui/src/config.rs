@@ -300,6 +300,51 @@ pub fn theme_names() -> Vec<String> {
     v
 }
 
+/// The setting a line is about, even if it is commented out.
+fn about(line: &str) -> Option<&str> {
+    let k = line.trim_start_matches(['#', ' ', '\t']).split_once('=')?.0.trim();
+    (!k.is_empty() && !k.contains(' ')).then_some(if k == "font-family" { "font" } else { k })
+}
+
+/// Add the settings of the template that `text` does not mention. What is
+/// there already stays as it is.
+pub fn fill(text: &str) -> String {
+    let mut lines: Vec<&str> = text.lines().collect();
+    for part in TEMPLATE.trim_end().split("\n\n") {
+        let find = |lines: &[&str], k| lines.iter().rposition(|l| about(l) == Some(k));
+        let all: Vec<_> = part.lines().filter_map(|l| Some((about(l)?, l))).collect();
+        let last = all.iter().filter_map(|(k, _)| find(&lines, k)).max();
+        let Some(mut at) = last else {
+            if !all.is_empty() {
+                lines.push("");
+                lines.extend(part.lines());
+            }
+            continue;
+        };
+        for (k, l) in all {
+            // the colors are only examples
+            if find(&lines, k).is_none() && Element::named(k).is_none() {
+                at += 1;
+                lines.insert(at, l);
+            }
+        }
+    }
+    lines.join("\n").trim_start().to_string() + "\n"
+}
+
+/// The config file for reading and editing, with no setting left out.
+pub fn complete() -> std::io::Result<PathBuf> {
+    let path = ensure()?;
+    // a file we cannot change can still be shown
+    if let Ok(old) = file::load(&path) {
+        let new = fill(&old.text);
+        if new.trim() != old.text.trim() {
+            let _ = file::save(&path, &new, old.crlf);
+        }
+    }
+    Ok(path)
+}
+
 /// The config file, created with every setting explained if it is missing.
 pub fn ensure() -> std::io::Result<PathBuf> {
     let dir = dir().ok_or_else(|| std::io::Error::other("no home folder"))?;
