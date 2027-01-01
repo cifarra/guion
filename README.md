@@ -2,14 +2,15 @@
 
 # guion
 
-A small, monochrome screenplay editor. *Guion* is Spanish for screenplay.
+A small, quiet screenplay editor. *Guion* is Spanish for screenplay.
 
-It lays out [Fountain](https://fountain.io) as you type, and comes in two
-forms: a plugin and theme for [micro](https://micro-editor.github.io), and a
-native app for macOS and Linux.
+It lays out [Fountain](https://fountain.io) as you type and turns it into a PDF
+with real page breaks. It is a native app for macOS and Linux, about 2 MB, with
+nothing else to install. There is also a version for the terminal, as a plugin
+for [micro](https://micro-editor.github.io).
 
-The layout is real spaces, which Fountain ignores on everything but action,
-so files stay portable.
+Scripts are plain text. The layout is real spaces, which Fountain ignores on
+everything but action, so the files open anywhere.
 
 <p align="center">
   <img src="docs/godfather.png" width="620" alt="A scene from The Godfather in the default black theme">
@@ -25,74 +26,90 @@ Dialogue briefly quoted from *The Godfather* (1972), *El espíritu de la colmena
 
 ## Install
 
-    brew install micro
-    ./install.sh
+There are no downloads yet, so you need [Rust](https://rustup.rs) 1.88 or newer.
 
-PDF export uses the app below if it is installed; without it, `brew install uv`
-too.
+On a Mac (macOS 12 or later), this builds Guion.app and puts it in
+/Applications:
 
-This symlinks `micro/` into `~/.config/micro` and `bin/guion-term` into
-`~/.local/bin`, so edits here are live. The launcher needs macOS, Ghostty and
-IBM Plex Mono; without them, open a `.fountain` file in micro directly.
+    gui/mac/bundle.sh
 
-The keys use Alt. For Shift-Enter (a plain line break), Ghostty needs
-`keybind = shift+enter=text:\x1b\r`; Alt-Enter works everywhere.
-
-## The app
-
-`gui/` is the same editor as a single native binary for macOS and Linux, in
-Rust, with the font built in. It shares the files, the rules and the Fountain
-sheet with the micro version.
+On Linux, and on a Mac if you want the `guion` command too:
 
     cargo install --locked --path gui
-    guion kettle
 
-On a Mac, `gui/mac/bundle.sh` builds Guion.app and installs it in
-/Applications. There it uses the system's file windows and opens scripts from
-the Finder; on Linux you type the path.
+Linux needs X11 or Wayland, and fontconfig to use your own fonts. It compiles
+there, but has not been tried on a real machine yet.
 
-`F1` shows the keys (`Ctrl` instead of `Cmd` on Linux). `Cmd-T` switches
-themes and `Shift-Cmd-T` fonts, with a live preview. `Cmd-P` is the outline:
-type to filter the sections and scenes, Enter to go there. `Cmd-E` makes a PDF
-next to the script; `guion --pdf kettle.fountain` does the same without a
-window. `Cmd-,` opens the settings (on a Mac everything is in the menu bar
-too), `~/.config/guion/config`:
+## Write
 
-    theme = light:paper,dark:mono
-    font = Menlo
-    font-size = 16
-    scene = #ffcc66 bold
+    guion kettle       # opens kettle.fountain
+
+Enter goes from name to dialogue to action, Tab starts a character, and names
+you have used are suggested as you type. On Linux, read `Ctrl` for `Cmd`:
+
+| | |
+|---|---|
+| `F1`, `F2` | all the keys, the Fountain markup |
+| `Cmd-P` | outline: type to filter the sections and scenes, Enter to go |
+| `Cmd-L` | lay out a whole imported script |
+| `Cmd-E` | make a PDF next to the script and open it |
+| `Cmd-T`, `Shift-Cmd-T` | try themes, try fonts |
+| `Cmd-,` | settings |
+
+On a Mac these are in the menu bar too, and scripts open from the Finder.
+`guion --pdf kettle.fountain` makes the PDF without opening a window.
 
 Files ending in `.md` switch to Markdown: lists continue, Tab nests them, and
 the outline shows the headings. The screenplay rules are off.
 
-`color = on`, or Tab in the theme switcher, colors headings, names, sections,
-lists and links with the theme's accents. The prose stays in the text color.
-`night` and `day` are made for it.
+## Settings
 
-Themes are files in `~/.config/guion/themes`, and Ghostty themes work as they
-are. `guion --list-themes` lists what is available.
+`Cmd-,` opens `~/.config/guion/config`, a text file with every option
+explained. Changes apply when you go back to the window.
 
-    cd gui && cargo test       # rules, painting, files, app
-    gui/tests/micro.sh         # the same key scripts, replayed in micro
+    theme = light:paper,dark:mono
+    font = Menlo
+    font-size = 16
+    cursor-blink = off
+    scene = #ffcc66 bold
+
+`mono`, `paper`, `amber` and `green` are built in, and so are `night` and
+`day`, which color the headings, names and lists and leave the prose alone.
+Ghostty themes work as they are; `color = on`, or Tab in the switcher, does the
+same for them. Your own go in `~/.config/guion/themes`.
+`guion --list-themes` lists what is available.
+
+## In the terminal
+
+The same rules inside micro, on the same files:
+
+    brew install micro
+    ./install.sh
+    guion-term kettle
+
+`Ctrl-g` shows the keys, which use Alt, and `Alt-g` the Fountain markup.
+
+`install.sh` links `micro/` into `~/.config/micro` and `bin/guion-term` into
+`~/.local/bin`, so edits here are live. `guion-term` needs macOS, Ghostty and
+IBM Plex Mono; without them, open a `.fountain` file in micro directly. PDFs
+are made by the app if it is installed, or else with `brew install uv`.
+
+For Shift-Enter (a plain line break), Ghostty needs
+`keybind = shift+enter=text:\x1b\r`; Alt-Enter works everywhere.
+
+## Inside
+
+    gui/src/                 the app: editing, pages, PDF, themes, drawing
+    gui/mac/native/          calls to macOS, the only unsafe code of our own
+    gui/mac/store/           the App Store version
+    gui/fonts/               IBM Plex Mono, under the OFL
+    micro/                   the plugin, colors and help for micro
+    bin/guion-term           its window size and font
+
+    cd gui && cargo test     # rules, pages, painting, files, settings
+    gui/tests/micro.sh       # the same key scripts, replayed in micro
 
 `gui/mac/store/build.sh` makes the App Store version: the same code in Apple's
 sandbox, with a winit patched to leave out private Apple functions. It asks
 where to put PDFs, and keeps its settings in its own container.
-`gui/mac/store/try.sh` runs it through a day's work. Everything that calls
-macOS directly is in `gui/mac/native`, the only place with unsafe code.
-
-## Use
-
-    guion-term kettle  # opens kettle.fountain
-
-`Ctrl-g` shows the keys, `Alt-g` the Fountain markup.
-
-## Layout
-
-    micro/plug/screenplay/   layout, name suggestions, page count, PDF export
-    micro/syntax/            Fountain highlighting
-    micro/colorschemes/      mono
-    micro/help/              the two cheat sheets
-    bin/guion-term           window size and font
-    gui/                     the native app; font under the OFL
+`gui/mac/store/try.sh` runs it through a day's work.

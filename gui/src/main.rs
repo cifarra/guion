@@ -11,6 +11,7 @@ use guion::pdf;
 use guion::style::{is_dark, Theme as Colors};
 use guion::text::{pos, Buffer, Pos, Syntax};
 use guion::view::{Bar, View};
+use std::io::Write;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -192,7 +193,11 @@ fn main() {
                 1
             }
         }),
-        Some("--list-themes") => return config::theme_names().iter().for_each(|n| println!("{n}")),
+        Some("--list-themes") => {
+            // fails when piped into something like head, which is fine
+            let _ = writeln!(std::io::stdout(), "{}", config::theme_names().join("\n"));
+            return;
+        }
         _ => {}
     }
     let mut app = App::new();
