@@ -18,6 +18,9 @@ theme = mono
 # font-size = 16
 # line-height = 1.5
 
+# The cursor blinks while you write and rests when you do.
+# cursor-blink = off
+
 # Any color of the theme can be changed here too, or in a theme file:
 # background, foreground, cursor-color, selection-background,
 # selection-foreground, and these, which also take bold, italic, underline

@@ -58,6 +58,8 @@ pub struct Bar<'a> {
     pub right: &'a str,
     /// Draw a caret after `left` and light it up: the user is typing there.
     pub prompt: bool,
+    /// False in the dark half of a blink.
+    pub lit: bool,
 }
 
 pub struct View {
@@ -272,7 +274,9 @@ impl View {
                 self.glyph(out, x, y, c, Style { under: true, ..theme.of(Element::Prompt) }, bottom);
                 x += self.cw as i32;
             }
-            self.bar_caret(out, x, y, bottom);
+            if bar.lit {
+                self.bar_caret(out, x, y, bottom);
+            }
         }
 
         // status bar
@@ -288,7 +292,7 @@ impl View {
             self.glyph(out, x, y, c, st, h);
             x += self.cw as i32;
         }
-        if bar.prompt {
+        if bar.prompt && bar.lit {
             self.bar_caret(out, x, y, h);
         }
         let used = if bar.prompt { len(bar.left) + 2 } else { 0 };

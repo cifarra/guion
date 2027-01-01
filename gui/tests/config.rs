@@ -90,6 +90,7 @@ fn settings_and_themes() {
     assert_eq!(err("just words"), "config line 1: expected key = value");
     assert_eq!(err("font-size = big"), "config line 1: font-size must be 6 to 72");
     assert_eq!(err("line-height = nan"), "config line 1: line-height must be 1 to 3");
+    assert_eq!(err("cursor-blink = no"), "config line 1: cursor-blink must be on or off");
     assert_eq!(err("theme = nope"), "no theme called nope");
     assert_eq!(err("theme = ../config"), "no theme called ../config");
     assert_eq!(err("background = #12345é"), "config line 1: unknown color #12345é");

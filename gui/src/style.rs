@@ -75,6 +75,8 @@ pub struct Theme {
     pub font: String,
     pub size: f32,
     pub line: f32,
+    /// Whether the cursor blinks.
+    pub blink: bool,
     /// Whether color is on, if this theme has any.
     pub color: Option<bool>,
     elements: [Style; NAMES.len()],
@@ -149,6 +151,7 @@ impl Theme {
             font: crate::font::BUILT_IN.into(),
             size: 16.0,
             line: 1.5,
+            blink: true,
             color: None,
             elements: [plain(fg); NAMES.len()],
         };

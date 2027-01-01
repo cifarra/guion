@@ -116,6 +116,33 @@ enum Sheet {
     Markup, // Fountain or Markdown
 }
 
+/// The cursor's blink. It rests, lit, after a while without input, so that an
+/// idle window costs nothing.
+struct Blink {
+    lit: bool,
+    next: Option<Instant>,
+    until: Instant,
+}
+
+impl Blink {
+    const HALF: Duration = Duration::from_millis(530);
+    const REST: Duration = Duration::from_secs(10);
+
+    fn start(&mut self, now: Instant, on: bool) {
+        *self = Blink { lit: true, next: on.then(|| now + Self::HALF), until: now + Self::REST };
+    }
+
+    /// Whether it changed.
+    fn tick(&mut self, now: Instant) -> bool {
+        if self.next.is_none_or(|t| t > now) {
+            return false;
+        }
+        self.lit = !self.lit;
+        self.next = (!self.lit || now < self.until).then(|| now + Self::HALF);
+        true
+    }
+}
+
 struct App {
     #[cfg(target_os = "macos")]
     menu: Option<muda::Menu>,
@@ -143,6 +170,8 @@ struct App {
     library: Option<Library>,
     clip: Option<arboard::Clipboard>,
     recover_at: Option<Instant>,
+    focused: bool,
+    blink: Blink,
     recovered_rev: u64,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     panels: bool,    // ask for files in the system's own windows
@@ -273,6 +302,8 @@ impl App {
             library: None,
             clip: None,
             recover_at: None,
+            focused: false,
+            blink: Blink { lit: true, next: None, until: Instant::now() },
             recovered_rev: 0,
             panels: false,
             sandboxed: false,
@@ -694,7 +725,7 @@ impl App {
             Some(_) => String::new(),
             None => format!("F1 help   {page}/{pages}"),
         };
-        let bar = Bar { left: &left, right: &right, prompt };
+        let bar = Bar { left: &left, right: &right, prompt, lit: self.blink.lit };
 
         let Some((_, surface)) = &mut self.win else { return };
         if surface.resize(w, h).is_err() {
@@ -1174,6 +1205,8 @@ impl App {
         }
         if let (true, Some((w, _))) = (redraw, &self.win) {
             w.request_redraw();
+            // steady while typing or moving
+            self.blink.start(Instant::now(), self.focused && self.look.blink && self.help.is_none());
         }
     }
 }
@@ -1267,7 +1300,12 @@ impl ApplicationHandler for App {
                 self.view.update(&self.ed.buf);
                 self.view.follow(self.ed.buf.cur);
             }
-            WindowEvent::Focused(true) => self.configure(),
+            WindowEvent::Focused(on) => {
+                self.focused = on;
+                if on {
+                    self.configure();
+                }
+            }
             WindowEvent::ThemeChanged(_) => self.recolor(),
             WindowEvent::DroppedFile(p) => self.visit(p),
             WindowEvent::MouseWheel { delta, .. } => {
@@ -1304,7 +1342,11 @@ impl ApplicationHandler for App {
         if self.recover_at.is_some_and(|t| t <= Instant::now()) {
             self.write_recovery();
         }
-        el.set_control_flow(self.recover_at.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+        if let (true, Some((w, _))) = (self.blink.tick(Instant::now()), &self.win) {
+            w.request_redraw();
+        }
+        let next = self.recover_at.into_iter().chain(self.blink.next).min();
+        el.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     /// Also reached when the system ends the app, e.g. on logout.
@@ -1319,6 +1361,27 @@ impl ApplicationHandler for App {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn the_cursor_blinks_then_rests() {
+        let t = Instant::now();
+        let mut b = Blink { lit: true, next: None, until: t };
+        assert!(!b.tick(t + Blink::REST) && b.lit); // off: never changes
+        b.start(t, true);
+        assert!(!b.tick(t) && b.lit);
+        let (mut now, mut changes) = (t, 0);
+        while let Some(n) = b.next {
+            now = n;
+            assert!(b.tick(now));
+            changes += 1;
+            assert_eq!(b.lit, changes % 2 == 0);
+        }
+        assert!(b.lit && now >= t + Blink::REST && now < t + Blink::REST + Blink::HALF * 2);
+        b.start(now, true);
+        b.tick(now + Blink::HALF);
+        b.start(now + Blink::HALF, false); // a key or losing focus lights it
+        assert!(b.lit && b.next.is_none());
+    }
 
     impl App {
         fn named(&mut self, k: NamedKey) {
@@ -1675,7 +1738,7 @@ mod tests {
             view.reset();
             view.resize(w, h, 28.0, 1.5);
             let mut px = vec![0u32; w * h];
-            view.paint(&mut px, buf, false, "", &Bar { left, right, prompt });
+            view.paint(&mut px, buf, false, "", &Bar { left, right, prompt, lit: true });
             if let Ok(dir) = std::env::var("GUION_SHOTS") {
                 let mut out = format!("P6 {w} {h} 255\n").into_bytes();
                 out.extend(px.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8]));

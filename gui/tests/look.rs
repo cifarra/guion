@@ -31,7 +31,7 @@ fn paints_at_any_size() {
     e.buf.go(e.buf.end());
     e.tab();
     e.type_text("m");
-    let bar = Bar { left: "kettle.fountain +", right: "F1 help   1/1", prompt: false };
+    let bar = Bar { left: "kettle.fountain +", right: "F1 help   1/1", prompt: false, lit: true };
     let mut v = view();
     for (name, w, h, px) in [("full", 1440, 1640, 32.0), ("wide", 2400, 900, 32.0), ("small", 620, 700, 26.0)] {
         v.resize(w, h, px, 1.5);
@@ -40,12 +40,12 @@ fn paints_at_any_size() {
         shot(name, &mut v, &e, w, h, &bar);
     }
     v.resize(1300, 500, 28.0, 1.5);
-    shot("picker", &mut v, &e, 1300, 500, &Bar { left: "theme: gruv", right: "Gruvbox Dark  3/12", prompt: true });
+    shot("picker", &mut v, &e, 1300, 500, &Bar { left: "theme: gruv", right: "Gruvbox Dark  3/12", prompt: true, lit: true });
     for (w, h) in [(1, 1), (3, 500), (500, 3), (240, 160), (90, 90)] {
         v.resize(w, h, 64.0, 1.5);
         v.update(&e.buf);
         v.follow(e.buf.cur);
-        shot("tiny", &mut v, &e, w, h, &Bar { left: "find: x", right: "", prompt: true });
+        shot("tiny", &mut v, &e, w, h, &Bar { left: "find: x", right: "", prompt: true, lit: true });
     }
 }
 
@@ -94,7 +94,7 @@ fn big_scripts_stay_fast() {
     v.resize(1440, 1640, 32.0, 1.5);
     v.update(&e.buf);
     e.buf.go(pos(0, 5000));
-    let bar = Bar { left: "", right: "", prompt: false };
+    let bar = Bar { left: "", right: "", prompt: false, lit: true };
     let mut px = vec![0u32; 1440 * 1640];
     let t = std::time::Instant::now();
     for _ in 0..50 {
@@ -123,7 +123,7 @@ fn themes_and_fonts() {
         let fonts = Library::default().load(font).unwrap_or_else(|_| Fonts::built_in()); // may not be installed
         let mut v = View::new(Rc::new(fonts), c.dark);
         v.resize(1300, 900, 28.0, 1.5);
-        shot(theme, &mut v, &e, 1300, 900, &Bar { left: "kettle.fountain", right: "1/1", prompt: false });
+        shot(theme, &mut v, &e, 1300, 900, &Bar { left: "kettle.fountain", right: "1/1", prompt: false, lit: true });
     }
     std::fs::remove_dir_all(&d).unwrap();
 }
@@ -142,7 +142,7 @@ fn colors() {
             let c = config::load(Some(&d)).0; // mono if Ghostty is not installed
             let mut v = View::new(Rc::new(Fonts::built_in()), c.dark);
             v.resize(1300, 1100, 28.0, 1.5);
-            let bar = Bar { left: theme, right: color, prompt: false };
+            let bar = Bar { left: theme, right: color, prompt: false, lit: true };
             shot(&format!("c{i}-{color}-a"), &mut v, &e, 1300, 1100, &bar);
             v.reset();
             shot(&format!("c{i}-{color}-b"), &mut v, &n, 1300, 1100, &bar);

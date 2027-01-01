@@ -236,7 +236,15 @@ fn set(t: &mut Theme, k: &str, v: &str) -> Option<Result<(), String>> {
             t.font = v.to_string();
             return Some(Ok(()));
         }
-        "color" => return Some(if ["on", "off"].contains(&v) { Ok(()) } else { Err("color must be on or off".into()) }),
+        "color" | "cursor-blink" => {
+            if !["on", "off"].contains(&v) {
+                return Some(Err(format!("{k} must be on or off")));
+            }
+            if k == "cursor-blink" {
+                t.blink = v == "on";
+            }
+            return Some(Ok(()));
+        }
         "font-size" => return Some(number(&mut t.size, 6.0, 72.0)),
         "line-height" => return Some(number(&mut t.line, 1.0, 3.0)),
         // Ghostty can point at the text's own colors; our defaults already fit
