@@ -24,6 +24,15 @@
 
   > a quote
 
+## Tables
+
+  | Name | Age |
+  | ---- | --: |
+  | Mara | 34  |
+
+  Type the first line and press Enter. Tab goes to the next
+  cell, Enter adds a row, and Enter on an empty row leaves.
+
 ## Blocks
 
   ```

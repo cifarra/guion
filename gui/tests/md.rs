@@ -1,8 +1,12 @@
 use guion::config;
 use guion::editor::Editor;
+use guion::font::Fonts;
 use guion::md::{blocks, Block};
 use guion::style::{styles, Element, Theme};
+use guion::table::lay;
 use guion::text::{len, pos, Buffer, Syntax};
+use guion::view::{wrap, View};
+use std::rc::Rc;
 
 fn md(text: &str) -> Editor {
     let mut e = Editor::new(text);
@@ -46,6 +50,16 @@ fn typing() {
         ("- a\n  - b", "→", "- a\n  - b"),
         ("- a\n- b", "→←←", "- a\n- b"),
         ("- a\n  - b\n    - c", "←", "- a\n  - b\n  - c"),
+        // tables: the ruler comes by itself, Tab walks the cells, Enter adds rows
+        ("", "| a | b |⏎c→d⏎⏎e", "| a | b |\n| --- | --- |\n| c | d |\ne"),
+        ("", "| a | b |⏎c→d→e→f", "| a | b |\n| --- | --- |\n| c | d |\n| e | f |"),
+        ("", "| a | b |⏎c→d→→→x", "| a | b |\n| --- | --- |\n| c | d |\n|  | x |"),
+        ("a|b\n-|-\nc|d", "→", "a|b\n-|-\nc|d\n|  |  |"),
+        ("a|b\n-|-\nc|d", "←←1←2", "a2|b1\n-|-\nc|d"),
+        ("| a | b |\n|---|---|\n| c | d |", "⌫⌫⌫x |⏎y", "| a | b |\n|---|---|\n| c | x |\n| y |  |"),
+        ("", "| a |⏎b", "| a |\nb"),
+        ("", "a | b⏎c", "a | b\nc"),
+        ("```\n| a | b |", "⏎c", "```\n| a | b |\nc"),
         // not lists
         ("", "-a⏎b", "-a\nb"),
         ("", "2026 was⏎x", "2026 was\nx"),
@@ -162,14 +176,16 @@ fn colors() {
 /// Random text in, no panics; undo gets home and every char has a style.
 #[test]
 fn survives_anything() {
-    let bits = ["- ", "1. ", "> ", "#", " ", "*", "_", "`", "```", "[", "](", ")", "\\", "<!--", "-->", "---", "é", "http://", "x", "~", "\n"];
+    let bits = ["- ", "1. ", "> ", "#", " ", "*", "_", "`", "```", "[", "](", ")", "\\", "<!--", "-->", "---", "|", "| a | b |\n|--|:-:|\n", "é", "http://", "x", "~", "\n"];
     let t = config::load(None).0.dark;
     let mut seed = 7u64;
     let mut next = |n: usize| {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         (seed >> 33) as usize % n
     };
-    for _ in 0..300 {
+    let mut view = View::new(Rc::new(Fonts::built_in()), t.clone());
+    view.resize(480, 600, 20.0, 1.5);
+    for _ in 0..1500 {
         let mut e = md("");
         for _ in 0..60 {
             match next(12) {
@@ -189,8 +205,106 @@ fn survives_anything() {
                 assert_eq!(s.len(), len(l));
             }
             e.outline();
+            view.update(&e.buf);
+            view.caret(e.buf.cur);
+            let far = (next(700) as f64, next(900) as f64);
+            for p in [view.hit(far.0, far.1), view.vertical(e.buf.cur, next(5) as isize - 2), view.row_ends(e.buf.cur).1] {
+                assert_eq!(p, e.buf.clamp(p));
+            }
         }
         while e.buf.undo() {}
         assert_eq!(e.buf.text(), "");
     }
+}
+
+/// What the screen shows, without colors.
+fn screen(text: &str, cols: usize) -> String {
+    let b = Buffer::new(text);
+    let (rows, extra) = lay(b.lines(), wrap(b.lines(), cols, guion::md::hang), cols);
+    let mut out = vec![vec![]; rows.iter().map(|r| r.y + 1).max().unwrap()];
+    let mut put = |y: usize, x: usize, c: char| {
+        let row: &mut Vec<char> = &mut out[y];
+        row.resize(row.len().max(x + 1), ' ');
+        assert!(c == ' ' || row[x] == ' ', "{text:?} {cols}: {c} over {}", row[x]);
+        if c != ' ' {
+            row[x] = c;
+        }
+    };
+    extra.into_iter().for_each(|(y, x, c)| put(y, x, c));
+    for r in &rows {
+        b.line(r.line).chars().skip(r.start).take(r.end - r.start).enumerate().for_each(|(k, c)| put(r.y, r.pad + k, c));
+    }
+    out.iter().map(|r| r.iter().collect::<String>().trim_end().to_string() + "\n").collect()
+}
+
+#[test]
+fn tables_line_up() {
+    let want = "x\n| Name | Age |\n| ---- | --: |\n| José |   7 |\n| Al   | 120 |\ny\n";
+    for text in [
+        "x\n|Name|Age|\n|-|-:|\n|José|7|\n|Al|120|\ny",
+        "x\n| Name | Age |\n|:-----------|---:|\n| José       | 7   |\n| Al         | 120 |\ny",
+        "x\nName | Age\n--- | --:\nJosé | 7\nAl | 120\ny",
+    ] {
+        assert_eq!(screen(text, 60).replace(":--", "---"), want, "{text}");
+    }
+    // centered, short and long rows, a bar that is not one
+    assert_eq!(screen("|a|b|\n|:-:|-|\n|12345|x\\|y|\n|c|", 60), "|   a   | b    |\n| :---: | ---- |\n| 12345 | x\\|y |\n|   c   |      |\n");
+    // long text wraps in its cell
+    assert_eq!(
+        screen("| a | b |\n|---|---|\n| one | two words and more |\n| c | d |", 24),
+        "| a   | b              |\n| --- | -------------- |\n| one | two words and  |\n|     | more           |\n| c   | d              |\n"
+    );
+    // too many columns, and things that are not tables
+    for text in ["|a|b|c|\n|-|-|-|\n", "a | b\nc | d\n", "|a|b|\n|-|\n", "```\n|a|b|\n|-|-|\n```\n", "- a | b\n  --- | ---\n", "a\n---\n"] {
+        assert_eq!(screen(text.trim_end(), 15), text);
+    }
+}
+
+#[test]
+fn moving_in_tables() {
+    let b = md("top\n|a|bb|\n|-|-|\n|one|two words and more|\n| c | d |\nend").buf;
+    let mut v = View::new(Rc::new(Fonts::built_in()), config::load(None).0.dark);
+    v.resize(480, 900, 20.0, 1.5); // 36 columns
+    v.update(&b);
+    let (left, top) = v.caret(pos(0, 0));
+    let cell = |p| {
+        let (x, y) = v.caret(p);
+        ((x - left) / v.cw as i32, (y - top) / v.ch as i32)
+    };
+    // every place in the text has its own on screen, in order
+    for y in 0..b.count() {
+        for x in 0..len(b.line(y)) {
+            assert!(cell(pos(x, y)) != cell(pos(x + 1, y)), "{x} {y}");
+        }
+    }
+    assert_eq!((cell(pos(2, 1)), cell(pos(3, 1))), ((3, 1), (8, 1))); // after a, before bb
+    // clicking where the caret is drawn puts it there
+    for p in [pos(1, 3), pos(4, 3), pos(5, 3), pos(8, 3), pos(23, 3), pos(2, 4), pos(3, 4), pos(7, 4), pos(1, 5)] {
+        let (x, y) = v.caret(p);
+        let got = v.hit(x as f64 + 1.0, y as f64 + 1.0);
+        assert_eq!(cell(got), cell(p), "{p:?} {got:?}");
+    }
+    // down the second column and back up
+    let mut v = v;
+    let (mut p, mut seen) = (pos(4, 1), vec![]);
+    for by in [1, 1, 1, 1, -1, -1, -1, -1] {
+        p = v.vertical(p, by);
+        seen.push(p.y);
+    }
+    assert_eq!(seen, [2, 3, 4, 5, 4, 3, 2, 1]);
+    assert_eq!(v.vertical(pos(0, 5), 1), pos(3, 5));
+    assert_eq!(v.vertical(pos(1, 0), -1), pos(0, 0));
+}
+
+#[test]
+fn big_tables_stay_fast() {
+    let b = md(&format!("|a|b|c|\n|-|-|-|\n{}", "|one|two *words* and quite a few more of them|three and then some|\n".repeat(2000))).buf;
+    let t = config::load(None).0.dark;
+    let start = std::time::Instant::now();
+    for _ in 0..5 {
+        lay(b.lines(), wrap(b.lines(), 60, guion::md::hang), 60);
+        styles(&b, &t);
+    }
+    println!("a key in a table of 2000 rows: {:?}", start.elapsed() / 5);
+    assert!(start.elapsed().as_millis() < 1000);
 }

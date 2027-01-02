@@ -4,17 +4,22 @@ use crate::font::{Fonts, Glyph, BOLD, BOLD_ITALIC, ITALIC, REGULAR};
 use crate::md;
 use crate::pages::{starts, LINES};
 use crate::style::{mix, styles, Element, Style, Theme};
+use crate::table::{self, Extra};
 use crate::text::{len, pos, Buffer, Pos, Syntax};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// One line on screen: chars start..end of `line`, shifted right by `pad`.
+/// Chars start..end of `line` on screen row `y`, shifted right by `pad`. Rows
+/// are in text order; only the cells of a table share a `y`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Row {
     pub line: usize,
     pub start: usize,
     pub end: usize,
     pub pad: usize,
+    pub y: usize,
+    /// The last place for the caret.
+    pub stop: usize,
 }
 
 /// Wrap at spaces, which may hang past the edge. `hang` is the column where
@@ -24,7 +29,7 @@ pub fn wrap(lines: &[String], cols: usize, hang: fn(&str) -> usize) -> Vec<Row> 
     for (line, l) in lines.iter().enumerate() {
         let n = len(l);
         if n <= cols {
-            rows.push(Row { line, start: 0, end: n, pad: 0 });
+            rows.push(Row { line, start: 0, end: n, pad: 0, y: rows.len(), stop: n });
             continue;
         }
         let c: Vec<char> = l.chars().collect();
@@ -34,7 +39,7 @@ pub fn wrap(lines: &[String], cols: usize, hang: fn(&str) -> usize) -> Vec<Row> 
         loop {
             let room = cols - pad;
             if n - start <= room {
-                rows.push(Row { line, start, end: n, pad });
+                rows.push(Row { line, start, end: n, pad, y: rows.len(), stop: n });
                 break;
             }
             let lead = if start == 0 { text } else { 0 };
@@ -43,7 +48,8 @@ pub fn wrap(lines: &[String], cols: usize, hang: fn(&str) -> usize) -> Vec<Row> 
             while end < n && c[end] == ' ' {
                 end += 1;
             }
-            rows.push(Row { line, start, end, pad });
+            let stop = if end == n { n } else { end - 1 };
+            rows.push(Row { line, start, end, pad, y: rows.len(), stop });
             if end == n {
                 break;
             }
@@ -75,6 +81,7 @@ pub struct View {
     h: usize,
     cols: usize,
     rows: Vec<Row>,
+    extra: Vec<Extra>,
     styles: Vec<Vec<Style>>,
     pages: Vec<usize>, // the line each one starts on
     rev: Option<(u64, Syntax)>,
@@ -97,6 +104,7 @@ impl View {
             h: 0,
             cols: WIDTH,
             rows: vec![],
+            extra: vec![],
             styles: vec![],
             pages: vec![],
             rev: None,
@@ -139,7 +147,10 @@ impl View {
 
     pub fn update(&mut self, b: &Buffer) {
         if self.rev != Some((b.rev, b.syntax)) {
-            self.rows = wrap(b.lines(), self.cols, if b.syntax == Syntax::Markdown { md::hang } else { indent });
+            (self.rows, self.extra) = match b.syntax {
+                Syntax::Markdown => table::lay(b.lines(), wrap(b.lines(), self.cols, md::hang), self.cols),
+                _ => (wrap(b.lines(), self.cols, indent), vec![]),
+            };
             self.styles = styles(b, &self.theme);
             self.pages = if b.syntax == Syntax::Fountain { starts(b.lines()) } else { vec![] };
             self.rev = Some((b.rev, b.syntax));
@@ -167,8 +178,13 @@ impl View {
     }
     fn max_scroll(&self) -> f32 {
         // leave half a screen of air under the last line
-        let all = self.top() + self.rows.len() * self.ch + self.body() / 2;
+        let all = self.top() + self.height() * self.ch + self.body() / 2;
         all.saturating_sub(self.body()) as f32
+    }
+    /// In screen rows. The cells of a table's last line can end at different ones.
+    fn height(&self) -> usize {
+        let line = self.rows.last().map(|r| r.line);
+        self.rows.iter().rev().take_while(|r| Some(r.line) == line).map(|r| r.y + 1).max().unwrap_or(0)
     }
     pub fn page_rows(&self) -> usize {
         (self.body() / self.ch).saturating_sub(3).max(1)
@@ -176,7 +192,10 @@ impl View {
 
     fn row_of(&self, p: Pos) -> usize {
         let i = self.rows.partition_point(|r| (r.line, r.start) <= (p.y, p.x));
-        i.saturating_sub(1)
+        let i = i.saturating_sub(1);
+        // between a cell and its bar: still in the cell
+        let ends = i > 0 && self.rows[i].start == p.x && self.rows[i - 1].line == p.y && self.rows[i - 1].stop == p.x;
+        i - ends as usize
     }
     fn col(&self, i: usize, x: usize) -> usize {
         let r = self.rows[i];
@@ -184,9 +203,20 @@ impl View {
     }
     fn at(&self, i: usize, col: usize) -> Pos {
         let r = self.rows[i];
-        let last = self.rows.get(i + 1).is_none_or(|n| n.line != r.line);
-        let end = if last { r.end } else { r.end - 1 };
-        pos((r.start + col.saturating_sub(r.pad)).min(end), r.line)
+        pos((r.start + col.saturating_sub(r.pad)).min(r.stop), r.line)
+    }
+    /// The text position nearest to a screen row and column.
+    fn spot(&self, y: usize, col: usize) -> Pos {
+        // a line starts on the row after the one above it ends
+        let line = self.rows[self.rows.partition_point(|r| r.y <= y).min(self.rows.len()) - 1].line;
+        let (mut at, mut i) = (None, self.rows.partition_point(|r| r.line < line));
+        while let Some(r) = self.rows.get(i).filter(|r| r.line == line) {
+            if r.y == y && (at.is_none() || r.pad <= col) {
+                at = Some(i);
+            }
+            i += 1;
+        }
+        self.at(at.unwrap_or(0), col)
     }
 
     /// Up or down by screen rows, remembering the column.
@@ -194,11 +224,12 @@ impl View {
         let i = self.row_of(p);
         let goal = self.goal.unwrap_or(self.col(i, p.x));
         self.goal = Some(goal);
-        match i.checked_add_signed(by) {
-            None if i == 0 => pos(0, 0),
-            None => self.at(0, goal),
-            Some(j) if j >= self.rows.len() => self.at(self.rows.len() - 1, if i + 1 == self.rows.len() { usize::MAX / 2 } else { goal }),
-            Some(j) => self.at(j, goal),
+        let (y, end) = (self.rows[i].y, self.height() - 1);
+        match y.checked_add_signed(by) {
+            None if y == 0 => pos(0, 0),
+            None => self.spot(0, goal),
+            Some(to) if to > end => self.spot(end, if y == end { usize::MAX / 2 } else { goal }),
+            Some(to) => self.spot(to, goal),
         }
     }
     pub fn forget_column(&mut self) {
@@ -213,13 +244,13 @@ impl View {
     pub fn hit(&self, x: f64, y: f64) -> Pos {
         let row = (y as f32 + self.scroll - self.top() as f32) / self.ch as f32;
         let col = (x as f32 - self.left() as f32) / self.cw as f32;
-        let i = (row.max(0.0) as usize).min(self.rows.len().saturating_sub(1));
-        self.at(i, col.round().max(0.0) as usize)
+        let y = (row.max(0.0) as usize).min(self.height() - 1);
+        self.spot(y, col.round().max(0.0) as usize)
     }
 
     /// Scroll just enough to keep the cursor a few lines from the edges.
     pub fn follow(&mut self, p: Pos) {
-        let y = (self.top() + self.row_of(p) * self.ch) as f32;
+        let y = (self.top() + self.rows[self.row_of(p)].y * self.ch) as f32;
         let gap = (self.ch * 3).min(self.body() / 4) as f32;
         let (lo, hi) = (y + self.ch as f32 + gap - self.body() as f32, y - gap);
         self.scroll = self.scroll.max(lo).min(hi).clamp(0.0, self.max_scroll());
@@ -229,7 +260,7 @@ impl View {
     pub fn caret(&self, p: Pos) -> (i32, i32) {
         let i = self.row_of(p);
         let x = self.left() + self.col(i, p.x) * self.cw;
-        (x as i32, (self.top() + i * self.ch) as i32 - self.scroll as i32)
+        (x as i32, (self.top() + self.rows[i].y * self.ch) as i32 - self.scroll as i32)
     }
 
     /// The page the cursor is on and how many there are, as in the PDF.
@@ -237,7 +268,7 @@ impl View {
         if !self.pages.is_empty() {
             return (self.pages.partition_point(|&y| y <= p.y).max(1), self.pages.len());
         }
-        (self.row_of(p) / LINES + 1, self.rows.len().div_ceil(LINES).max(1))
+        (self.rows[self.row_of(p)].y / LINES + 1, self.height().div_ceil(LINES).max(1))
     }
 
     // painting
@@ -249,12 +280,14 @@ impl View {
         let (left, top, bottom) = (self.left() as i32, self.top() as i32, self.body() as i32);
         let sel = b.selection();
         let first = ((self.scroll as i32 - top).max(0) as usize) / self.ch;
-        for i in first..self.rows.len() {
-            let y = top + (i * self.ch) as i32 - self.scroll as i32;
-            if y >= bottom {
-                break;
-            }
-            let r = self.rows[i];
+        let last = first + self.h / self.ch + 1;
+        let to_y = |row: usize| top + (row * self.ch) as i32 - self.scroll as i32;
+        let extra: Vec<_> = self.extra.iter().filter(|e| (first..=last).contains(&e.0)).map(|&(y, x, c)| (to_y(y), x, c)).collect();
+        let rows: Vec<_> = self.rows.iter().filter(|r| (first..=last).contains(&r.y)).map(|r| (to_y(r.y), *r)).collect();
+        for (y, x, c) in extra {
+            self.glyph(out, left + (x * self.cw) as i32, y, c, theme.of(Element::Markup), bottom);
+        }
+        for (y, r) in rows {
             let text = b.line(r.line).chars().skip(r.start).take(r.end - r.start);
             for (k, c) in text.enumerate() {
                 let x = left + ((r.pad + k) * self.cw) as i32;

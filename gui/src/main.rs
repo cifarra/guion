@@ -1771,6 +1771,9 @@ mod tests {
         shot("mdhelp", v, b, "", "", false);
         let mut b = Buffer::new("# Notes on *Kettle*\n\nA short film about **waiting**. See [the draft](kettle.fountain) or\nhttps://fountain.io, and `INT.` headings.\n\n## To do\n\n- [x] name the neighbour\n- [ ] the second scene needs a reason for Mara to stay in the kitchen after the kettle stops\n  - maybe the _letter_\n\n1. first\n2. second\n\n### Quotes\n\n> Nobody in the house gets up to stop it, because nobody in the house can.\n\n```\nguion kettle\n```");
         b.syntax = Syntax::Markdown;
+        let mut t = Buffer::new("# Locations\n\nWhere we shoot, and when.\n\n|Place|Scenes|Days|Notes|\n|---|:-:|--:|---|\n|Kitchen|1, 4, 9|3|The kettle has to be **loud**; ask the neighbours first|\n|Road|2|1|Night only|\n|Garden|3, 7|12|See [the map](map.png), *weather* permitting|\n\nNothing else is booked.\n\n| Short | One |\n| --- | --- |\n| a | `b` |\n|  |  |");
+        t.syntax = Syntax::Markdown;
+        shot("mdtable", v, &t, "locations.md", "F1 help   1/1", false);
         shot("mdnotes", v, &b, "notes.md", "F1 help   1/1", false);
     }
 

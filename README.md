@@ -62,7 +62,8 @@ On a Mac these are in the menu bar too, and scripts open from the Finder.
 `guion --pdf kettle.fountain` makes the PDF without opening a window.
 
 Files ending in `.md` switch to Markdown: lists continue, Tab nests them, and
-the outline shows the headings. The screenplay rules are off.
+the outline shows the headings. Tables line up on screen, whatever they look
+like in the file. The screenplay rules are off.
 
 ## Settings
 

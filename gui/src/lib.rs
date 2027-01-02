@@ -9,5 +9,6 @@ pub mod pages;
 pub mod pdf;
 pub mod script;
 pub mod style;
+pub mod table;
 pub mod text;
 pub mod view;

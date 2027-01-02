@@ -34,6 +34,7 @@
 
     Enter             next list item; on an empty one, leave
     Tab               nest the item    (Shift: back out)
+                      in a table: next cell
     Alt-Up / Down     previous / next heading
 
 ## Files

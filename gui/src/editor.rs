@@ -4,6 +4,7 @@
 //! Fountain ignores leading spaces on everything but action, so the layout is
 //! real text and the file stays portable.
 use crate::md;
+use crate::table;
 use crate::text::{byte, len, pos, Buffer, Pos, Syntax};
 
 pub const DIALOGUE: usize = 10;
@@ -389,6 +390,9 @@ impl Editor {
     /// Enter: another item, or out of the list if this one is empty.
     fn next_item(&mut self) {
         let Pos { x, y } = self.buf.cur;
+        if self.next_row() {
+            return;
+        }
         let s = self.buf.line(y).to_string();
         let item = md::item(&s).filter(|i| x >= i.text && !self.in_code(y));
         let Some(i) = item else { return self.newline() };
@@ -405,6 +409,9 @@ impl Editor {
     fn shift(&mut self, back: bool) {
         let cur = self.buf.cur;
         let (a, b) = self.buf.selection().unwrap_or((cur, cur));
+        if a.y == b.y && self.next_cell(back) {
+            return;
+        }
         let many = a.y != b.y;
         let last = if many && b.x == 0 { b.y - 1 } else { b.y };
         let s = self.buf.line(a.y);
@@ -439,6 +446,72 @@ impl Editor {
                 self.renumber(cur.y);
             }
         }
+    }
+
+    // Markdown tables
+
+    fn table(&self, y: usize) -> Option<std::ops::Range<usize>> {
+        table::tables(self.buf.lines()).into_iter().find(|t| t.contains(&y))
+    }
+    /// Enter in a table: a row below, or out of it if this one is empty. After
+    /// a line like `| a | b |` it starts one.
+    fn next_row(&mut self) -> bool {
+        let Pos { x, y } = self.buf.cur;
+        let s = self.buf.line(y).to_string();
+        let (t, cells) = (self.table(y), table::cells(&s));
+        let full = cells.iter().any(|c| !table::inside(&s, c).is_empty());
+        let (n, start) = match &t {
+            Some(t) => (table::cells(self.buf.line(t.start)).len(), false),
+            None => (cells.len(), true),
+        };
+        if start {
+            let bars = s.trim_start().starts_with('|') && s.trim_end().ends_with('|');
+            if !full || n < 2 || !bars || x < len(&s) || self.buf.above(y).contains('|') || self.in_code(y) {
+                return false;
+            }
+        } else if !full {
+            self.set_lines(y, y, "");
+            return true;
+        }
+        let n_indent = indent(&s);
+        let line = |cell: &str| format!("\n{}|{}", sp(n_indent), cell.repeat(n));
+        // a new row goes below the ruler
+        let y = t.map_or(y, |t| y.max(t.start + 1));
+        let at = pos(len(self.buf.line(y)), y);
+        self.buf.replace(at, at, &((if start { line(" --- |") } else { String::new() }) + &line("  |")));
+        self.go(n_indent + 2, y + 1 + start as usize);
+        true
+    }
+    /// Tab and Shift-Tab in a table. Past the last cell comes a new row.
+    fn next_cell(&mut self, back: bool) -> bool {
+        let Pos { x, y } = self.buf.cur;
+        let Some(t) = self.table(y) else { return false };
+        let all = t.clone().filter(|y| *y != t.start + 1);
+        let all: Vec<_> = all.flat_map(|y| table::cells(self.buf.line(y)).into_iter().map(move |c| (y, c))).collect();
+        let to = if back {
+            let before = all.iter().take_while(|(v, c)| (*v, c.end) < (y, x)).count();
+            all.get(before.wrapping_sub(1)).or(all.first())
+        } else {
+            all.iter().find(|(v, c)| (*v, c.start) > (y, x))
+        };
+        match to {
+            Some((y, c)) => {
+                let text = table::inside(self.buf.line(*y), c);
+                let x = if text.is_empty() { (c.start + 1).min(c.end) } else { text.end };
+                self.go(x, *y);
+            }
+            None => {
+                self.buf.cur = pos(0, t.end - 1);
+                self.buf.anchor = None;
+                let empty = table::cells(self.buf.line(t.end - 1)).iter().all(|c| table::inside(self.buf.line(t.end - 1), c).is_empty());
+                if empty {
+                    self.go(x, y); // one empty row is enough
+                } else {
+                    self.next_row();
+                }
+            }
+        }
+        true
     }
     /// Give a numbered item that moved the number its new place calls for.
     fn renumber(&mut self, y: usize) {

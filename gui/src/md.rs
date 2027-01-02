@@ -1,5 +1,6 @@
 //! Markdown: what each line is, list markers, highlighting.
 use crate::style::{emphasis, Element, Style, Theme};
+use crate::table::{cells, tables};
 use crate::text::len;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -125,10 +126,13 @@ pub fn headings(lines: &[String]) -> Vec<(usize, usize, String)> {
 
 pub fn styles(lines: &[String], theme: &Theme) -> Vec<Vec<Style>> {
     let mut comment = false;
+    let tables = tables(lines);
     blocks(lines)
         .iter()
         .zip(lines)
-        .map(|(b, l)| {
+        .enumerate()
+        .map(|(y, (b, l))| {
+            let table = tables.iter().find(|t| t.contains(&y));
             let c: Vec<char> = l.chars().collect();
             let all = |e| vec![theme.of(e); c.len()];
             let (mut st, from) = match b {
@@ -153,6 +157,8 @@ pub fn styles(lines: &[String], theme: &Theme) -> Vec<Vec<Style>> {
                         st[..from].fill(theme.of(mark));
                         (st, from)
                     }
+                    None if table.is_some_and(|t| y == t.start + 1) => return all(Element::Markup),
+                    None if table.is_some_and(|t| y == t.start) => (all(Element::Strong), 0),
                     None => (all(Element::Action), 0),
                 },
             };
@@ -168,6 +174,13 @@ pub fn styles(lines: &[String], theme: &Theme) -> Vec<Vec<Style>> {
                 }
                 comment &= !ends;
                 i += n;
+            }
+            if table.is_some() {
+                for c in cells(l) {
+                    for bar in [c.start.wrapping_sub(1), c.end] {
+                        st.get_mut(bar).into_iter().for_each(|s| *s = theme.of(Element::Markup));
+                    }
+                }
             }
             st
         })
